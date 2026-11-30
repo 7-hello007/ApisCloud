@@ -62,3 +62,32 @@ it('finishes a transiently failed write without a dead-letter message', async ()
   expect(handler).toHaveBeenCalledTimes(2);
   expect(send).not.toHaveBeenCalled();
 });
+
+it('falls back to ordered single writes and resolves offsets only for handled records', async () => {
+  const { run, bus } = setup();
+  await bus.connect();
+  const handler = jest.fn().mockResolvedValue(undefined);
+  const batchHandler = jest.fn().mockRejectedValue(new Error('bulk write unavailable'));
+  await bus.subscribe(TOPICS.TELEMETRY_RAW, handler, { batchHandler });
+  const events = [1, 2].map((index) =>
+    createEnvelope({ topic: TOPICS.TELEMETRY_RAW, source: 'test', payload: { index } }),
+  );
+  const resolveOffset = jest.fn();
+  await run.mock.calls[0][0].eachBatch({
+    batch: {
+      topic: TOPICS.TELEMETRY_RAW,
+      partition: 0,
+      messages: events.map((event, index) => ({
+        offset: String(index),
+        value: serializeEnvelope(event),
+      })),
+    },
+    resolveOffset,
+    heartbeat: jest.fn().mockResolvedValue(undefined),
+    isRunning: () => true,
+    isStale: () => false,
+  });
+  expect(batchHandler).toHaveBeenCalledWith(events);
+  expect(handler.mock.calls).toEqual(events.map((event) => [event]));
+  expect(resolveOffset.mock.calls).toEqual([['0'], ['1']]);
+});

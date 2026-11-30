@@ -1,0 +1,88 @@
+# Run with docker-compose.infra.yml. The application processes share a network
+# namespace so the existing single-layer loopback service contracts keep working.
+x-app: &app
+  image: apiscloud-app:local
+  restart: unless-stopped
+  environment: &app-env
+    MESSAGE_BUS: kafka
+    KAFKA_BROKERS: kafka:9092
+    MQTT_URL: mqtt://emqx:1883
+    PG_HOST: postgres
+    PG_USER: ${PG_USER:-apiscloud}
+    PG_PASSWORD: ${PG_PASSWORD:-apiscloud}
+    PG_DATABASE: ${PG_DATABASE:-apiscloud}
+    REDIS_URL: redis://redis:6379
+    GATEWAY_AUTH_ENABLED: 'true'
+    GATEWAY_RATE_LIMIT_STORE: redis
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+    INGEST_VERIFY_SIGNATURE: 'true'
+    DISPATCH_SIGN_SECRET: ${DISPATCH_SIGN_SECRET:?Set DISPATCH_SIGN_SECRET}
+    INGEST_UPLINK_TOKEN: ${INGEST_UPLINK_TOKEN:?Set INGEST_UPLINK_TOKEN}
+    INGEST_GRPC_ADDRESS: '0.0.0.0:50051'
+
+x-peer: &peer
+  <<: *app
+  network_mode: service:gateway
+  depends_on:
+    gateway:
+      condition: service_started
+
+services:
+  gateway:
+    <<: *app
+    build:
+      context: .
+    ports:
+      - '127.0.0.1:${GATEWAY_PORT:-9101}:9101'
+      - '127.0.0.1:${INGEST_GRPC_PORT:-50051}:50051'
+    networks:
+      - apiscloud
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      emqx:
+        condition: service_healthy
+      app-init:
+        condition: service_completed_successfully
+
+  app-init:
+    <<: *app
+    restart: 'no'
+    command: ['sh', '-ec', 'node scripts/migrate-db.js && node scripts/init-kafka-topics.js']
+    networks:
+      - apiscloud
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  data-writer:
+    <<: *peer
+    command: ['node', 'core/services/data-writer/dist/server-entry.js']
+
+  dispatch-core:
+    <<: *peer
+    command: ['node', 'core/services/dispatch-core/dist/server-entry.js']
+
+  ingest:
+    <<: *peer
+    command: ['node', 'core/services/ingest/dist/server-entry.js']
+
+  aggregator:
+    <<: *peer
+    command: ['node', 'core/services/aggregator/dist/server-entry.js']
+
+  simulator:
+    <<: *peer
+    profiles: ['simulator']
+    command: ['node', 'core/services/simulator/dist/server-entry.js']
+    volumes:
+      - simulator_commands:/app/.data
+
+volumes:
+  simulator_commands:

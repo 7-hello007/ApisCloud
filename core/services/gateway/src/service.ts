@@ -1,4 +1,4 @@
-import type { AppConfig, HealthCheckResult } from '@apiscloud/libs';
+import { createRedis, type AppConfig, type HealthCheckResult } from '@apiscloud/libs';
 import {
   createMessageBus,
   type Envelope,
@@ -180,6 +180,10 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
 
   // 请求 guard：认证 + 限流（阶段六新增）
   const guards: RequestGuard[] = [];
+  const limiterRedis =
+    gwConfig.rateLimitEnabled && gwConfig.rateLimitStore === 'redis'
+      ? createRedis(options.config)
+      : undefined;
 
   guards.push(
     createAuthGuard({
@@ -196,6 +200,8 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
       maxRequests: gwConfig.rateLimitMax,
       windowSec: gwConfig.rateLimitWindowSec,
       exemptPaths: ['/health', '/metrics'],
+      redis: limiterRedis,
+      trustForwardedFor: process.env.GATEWAY_TRUST_FORWARDED_FOR === 'true',
       logger: observability.logger,
     }),
   );
@@ -295,6 +301,7 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
       await pluginHost.unloadAll();
       await server.stop();
       await bus.close();
+      await limiterRedis?.close();
 
       observability.logger.info('gateway 服务已停止');
     },

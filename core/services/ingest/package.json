@@ -13,6 +13,8 @@
     "@apiscloud/libs": "workspace:*",
     "@apiscloud/message-bus": "workspace:*",
     "@apiscloud/observability": "workspace:*",
+    "@grpc/grpc-js": "1.14.4",
+    "@grpc/proto-loader": "0.8.1",
     "zod": "^4.6.2"
   }
 }

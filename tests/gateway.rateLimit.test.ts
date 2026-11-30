@@ -79,6 +79,18 @@ describe('gateway.rateLimit', () => {
     }
   });
 
+  it('默认按连接地址限流，忽略客户端自行填写的转发地址', async () => {
+    const server = await startGateway({ enabled: true, max: 1, windowSec: 60 });
+    try {
+      const url = `http://localhost:${server.port()}/data`;
+      const request = (ip: string) => fetch(url, { headers: { 'x-forwarded-for': ip } });
+      expect((await request('192.0.2.1')).status).toBe(200);
+      expect((await request('192.0.2.2')).status).toBe(429);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it('响应带 X-RateLimit 头', async () => {
     const server = await startGateway({ enabled: true, max: 5, windowSec: 60 });
     try {

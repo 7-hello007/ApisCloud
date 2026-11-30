@@ -57,6 +57,8 @@ export const TOPICS = {
 
   /** 告警事件：异常、围栏越界、电量骤降等。事件层。 */
   EVENTS_ALERTS: 'events.alerts',
+  VEHICLE_HEARTBEATS: 'events.vehicles.heartbeat',
+  ENVIRONMENT_REPORTS: 'events.environment.report',
 } as const;
 
 export type TopicName = (typeof TOPICS)[keyof typeof TOPICS];
@@ -69,4 +71,6 @@ export const ALL_TOPICS: TopicName[] = [
   TOPICS.COMMAND_DLQ,
   TOPICS.DATA_WRITER_DLQ,
   TOPICS.EVENTS_ALERTS,
+  TOPICS.VEHICLE_HEARTBEATS,
+  TOPICS.ENVIRONMENT_REPORTS,
 ];

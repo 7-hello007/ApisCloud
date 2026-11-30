@@ -891,4 +891,4 @@ events.alerts ──→ data-writer → PG alerts + Redis alerts:recent
 ---
 
 **文档版本：** destination.V2
-**对应状态：** 阶段一~六完成，阶段七~十未开始
+**对应状态：** 阶段一至六已交付。阶段七、八及九有部分实现，完整阶段验收仍待完成。接入与单层容器的当前用法见 [Ingest V2](ingest.V2.md)。

@@ -21,7 +21,8 @@ import { handleEventsAlerts } from './handlers/events-alerts';
 import { handleEventsCommands } from './handlers/events-commands';
 import { handleTelemetryAggregated } from './handlers/telemetry-aggregated';
 import { handleTelemetryRaw } from './handlers/telemetry-raw';
-import { createPgWriter, saveCommandAck, type PgWriter } from './pg-writer';
+import { extractTelemetryRaw } from './mapper';
+import { createPgWriter, saveCommandAck, writeTelemetryBatch, type PgWriter } from './pg-writer';
 import { createRedisWriter, type RedisWriter } from './redis-writer';
 import { createDataWriterServer, type DataWriterServer } from './server';
 import type { DataWriterConfig } from './types';
@@ -172,7 +173,27 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
         deadLetterTopic: TOPICS.DATA_WRITER_DLQ,
         partitionsConsumedConcurrently: 6,
       };
-      const sub1 = await bus.subscribe(TOPICS.TELEMETRY_RAW, onTelemetryRaw, writeOptions);
+      const sub1 = await bus.subscribe(TOPICS.TELEMETRY_RAW, onTelemetryRaw, {
+        ...writeOptions,
+        async batchHandler(events) {
+          const latest = await writeTelemetryBatch(
+            pg,
+            events.map((event) => ({
+              id: event.id,
+              payload: extractTelemetryRaw(event),
+            })),
+          );
+          await Promise.all(
+            latest.map((payload) =>
+              redisWriter.writeVehicleLatest(payload, dwConfig.vehicleLatestTtlSec),
+            ),
+          );
+          observability.metrics.dataFlowMessages.inc(
+            { topic: TOPICS.TELEMETRY_RAW, direction: 'in' },
+            events.length,
+          );
+        },
+      });
       subscriptions.push(sub1);
 
       const sub2 = await bus.subscribe(

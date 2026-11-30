@@ -66,6 +66,8 @@ services:
     restart: unless-stopped
     environment:
       EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_MQTT__MAX_INFLIGHT: ${EMQX_MAX_INFLIGHT:-256}
+      EMQX_MQTT__MAX_MQUEUE_LEN: ${EMQX_MAX_MQUEUE_LEN:-20000}
       EMQX_NODE__COOKIE: apiscloud-emqx-secret
       EMQX_DASHBOARD__DEFAULT_USERNAME: admin
       EMQX_DASHBOARD__DEFAULT_PASSWORD: apiscloud

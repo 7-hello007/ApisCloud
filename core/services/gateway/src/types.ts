@@ -29,6 +29,7 @@ export interface GatewayConfig {
   rateLimitMax: number;
   /** 时间窗秒数 */
   rateLimitWindowSec: number;
+  rateLimitStore?: 'memory' | 'redis';
 }
 
 export type RouteMatch =

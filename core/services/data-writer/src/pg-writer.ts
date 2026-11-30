@@ -65,6 +65,49 @@ const WRITE_TELEMETRY_SQL = `
   ) AS cache_is_current
 `;
 
+export async function writeTelemetryBatch(
+  pg: PgClient,
+  events: { payload: TelemetryRawPayload; id: string }[],
+): Promise<TelemetryRawPayload[]> {
+  const values = events.map(({ payload, id }, index) => ({
+    ...payload,
+    event_id: id,
+    received_at: new Date(payload.ts).toISOString(),
+    batch_index: index,
+    payload,
+  }));
+  const result = await pg.query<{ payload: TelemetryRawPayload }>(
+    `
+    WITH input AS (
+      SELECT * FROM jsonb_to_recordset($1::jsonb) AS event(
+        vehicle_id text, status text, battery numeric, lat double precision,
+        lng double precision, heading numeric, speed numeric, received_at timestamptz,
+        event_id text, batch_index int, payload jsonb
+      )
+    ), history AS (
+      INSERT INTO vehicle_telemetry (vehicle_id, ts, lat, lng, speed, battery, heading, payload, event_id)
+      SELECT vehicle_id, received_at, lat, lng, speed, battery, heading, payload, event_id FROM input
+      ON CONFLICT (event_id) DO NOTHING
+    ), ranked AS (
+      SELECT DISTINCT ON (vehicle_id) * FROM input
+      ORDER BY vehicle_id, received_at DESC, batch_index DESC
+    ), written AS (
+      INSERT INTO vehicle_latest (vehicle_id, status, battery, lat, lng, heading, speed, updated_at)
+      SELECT vehicle_id, status, battery, lat, lng, heading, speed, received_at FROM ranked
+      ON CONFLICT (vehicle_id) DO UPDATE SET
+        status = EXCLUDED.status, battery = EXCLUDED.battery,
+        lat = EXCLUDED.lat, lng = EXCLUDED.lng, heading = EXCLUDED.heading,
+        speed = EXCLUDED.speed, updated_at = EXCLUDED.updated_at
+      WHERE vehicle_latest.updated_at IS NULL OR vehicle_latest.updated_at <= EXCLUDED.updated_at
+      RETURNING vehicle_id
+    )
+    SELECT ranked.payload FROM ranked JOIN written USING (vehicle_id)
+  `,
+    [JSON.stringify(values)],
+  );
+  return result.rows.map(({ payload }) => payload);
+}
+
 const INSERT_ALERT_SQL = `
   INSERT INTO alerts
     (vehicle_id, alert_type, level, message, payload, event_id)

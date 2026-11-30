@@ -5,6 +5,8 @@ import type { Envelope } from './envelope';
 export interface SubscribeOptions {
   /** 消费者组（Kafka 用） */
   groupId?: string;
+  /** Optional bulk handler. Kafka falls back to the single-record handler on failure. */
+  batchHandler?: (messages: Envelope[]) => Promise<void>;
   /** Kafka: retry failed records before forwarding them to this topic. */
   deadLetterTopic?: string;
   /** Kafka: consume separate partitions concurrently, preserving partition order. */
@@ -40,6 +42,12 @@ export interface MessageBus {
 
   /** 发布消息 */
   publish(topic: string, env: Envelope, options?: PublishOptions): Promise<void>;
+
+  /** Optional append of ordered records to a single topic. */
+  publishBatch?(
+    topic: string,
+    records: { envelope: Envelope; partitionKey: string }[],
+  ): Promise<void>;
 
   /** 订阅消息 */
   subscribe(

@@ -1,11 +1,5 @@
+import { createCommandSignature, type AppConfig, type SignedCommand } from '@apiscloud/libs';
 import {
-  CommandAckSchema,
-  createCommandSignature,
-  type AppConfig,
-  type SignedCommand,
-} from '@apiscloud/libs';
-import {
-  createEnvelope,
   createMessageBus,
   TOPICS,
   type Envelope,
@@ -17,11 +11,14 @@ import { createObservabilityService, type ObservabilityService } from '@apisclou
 import { createBusPublisher } from './bus-publisher';
 import { createBusSubscriber } from './bus-subscriber';
 import { loadIngestConfig } from './config';
-import { envelopeToCommand, telemetryToEnvelope } from './mapper';
+import { createIngestGrpcServer } from './grpc-server';
+import { createIngestHttpRoutes } from './http-server';
+import { envelopeToCommand } from './mapper';
 import { createMqttPublisher, type MqttPublisher } from './mqtt-publisher';
 import { createMqttSubscriber, type MqttSubscriber } from './mqtt-subscriber';
 import type { IngestConfig } from './types';
-import { DownlinkCommandSchema, UplinkTelemetrySchema } from './validation';
+import { createUplink } from './uplink';
+import { DownlinkCommandSchema } from './validation';
 
 export interface IngestServiceOptions {
   config: AppConfig;
@@ -32,11 +29,15 @@ export interface IngestServiceOptions {
   mqttPublisher?: MqttPublisher;
   /** 可注入的 MessageBus（测试用） */
   bus?: MessageBus;
+  grpcAddress?: string;
+  uplinkToken?: string;
+  dispatchUrl?: string;
 }
 
 export interface IngestService {
   readonly observability: ObservabilityService;
   readonly ingestConfig: IngestConfig;
+  readonly grpcPort?: number;
   start(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -48,14 +49,6 @@ export interface IngestService {
 export function createIngestService(options: IngestServiceOptions): IngestService {
   const ingestConfig = loadIngestConfig(options.config);
 
-  const observability = createObservabilityService({
-    service: 'ingest',
-    layer: options.config.LAYER,
-    port: options.port,
-    logLevel: options.config.LOG_LEVEL,
-    prettyLogs: options.config.NODE_ENV === 'development',
-  });
-
   const bus = options.bus ?? createMessageBus(options.config);
   const mqttSubscriber = options.mqttSubscriber ?? createMqttSubscriber(options.config);
   const mqttPublisher = options.mqttPublisher ?? createMqttPublisher(options.config);
@@ -63,6 +56,26 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
   const busPublisher = createBusPublisher(bus);
   const busSubscriber = createBusSubscriber(bus);
 
+  const token = options.uplinkToken ?? process.env.INGEST_UPLINK_TOKEN;
+  const receive = createUplink(
+    busPublisher,
+    options.dispatchUrl ??
+      `http://127.0.0.1:${Number(process.env.DISPATCH_CORE_PORT ?? 9105)}/api/tasks`,
+    (topic) => observability.metrics.dataFlowMessages.inc({ topic, direction: 'in' }),
+  );
+
+  const observability = createObservabilityService({
+    service: 'ingest',
+    layer: options.config.LAYER,
+    port: options.port,
+    logLevel: options.config.LOG_LEVEL,
+    prettyLogs: options.config.NODE_ENV === 'development',
+    routes: createIngestHttpRoutes(receive, token),
+  });
+
+  const grpcAddress = options.grpcAddress ?? process.env.INGEST_GRPC_ADDRESS;
+  const grpc = grpcAddress ? createIngestGrpcServer(grpcAddress, receive, token) : undefined;
+  let grpcPort: number | undefined;
   const subscriptions: Subscription[] = [];
   let stopped = false;
 
@@ -72,25 +85,18 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
   async function handleUplink(payload: Buffer): Promise<void> {
     try {
       const raw = JSON.parse(payload.toString('utf-8'));
-      if (raw?.type === 'command_ack') {
-        const ack = CommandAckSchema.parse(raw);
-        const env = createEnvelope({ topic: TOPICS.COMMAND_ACKS, source: 'ingest', payload: ack });
-        await busPublisher.publish(TOPICS.COMMAND_ACKS, env, ack.vehicle_id);
-        return;
+      const kind =
+        raw?.type === 'command_ack'
+          ? 'ack'
+          : raw?.type === 'heartbeat'
+            ? 'heartbeat'
+            : raw?.type === 'environment'
+              ? 'environment'
+              : 'telemetry';
+      const result = await receive(kind, raw);
+      if (result.code >= 400) {
+        observability.logger.warn({ issues: result.body.issues }, '上行数据校验失败');
       }
-      const parsed = UplinkTelemetrySchema.safeParse(raw);
-      if (!parsed.success) {
-        observability.logger.warn({ issues: parsed.error.issues }, '上行数据校验失败');
-        return;
-      }
-
-      const env = telemetryToEnvelope(parsed.data);
-      await busPublisher.publish(TOPICS.TELEMETRY_RAW, env, parsed.data.vehicle_id);
-
-      observability.metrics.dataFlowMessages.inc({
-        topic: TOPICS.TELEMETRY_RAW,
-        direction: 'in',
-      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, '上行处理失败');
@@ -164,6 +170,9 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
   return {
     observability,
     ingestConfig,
+    get grpcPort() {
+      return grpcPort;
+    },
 
     async start() {
       await bus.connect();
@@ -193,6 +202,8 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
         check: async () => bus.health(),
       });
 
+      grpcPort = await grpc?.start();
+
       observability.logger.info(
         {
           mqttUplinkTopic: ingestConfig.mqttUplinkTopic,
@@ -207,6 +218,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
     async stop() {
       if (stopped) return;
       stopped = true;
+      grpc?.stop();
 
       for (const sub of subscriptions) {
         await sub.unsubscribe();
@@ -215,6 +227,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
 
       await mqttSubscriber.close();
       await mqttPublisher.close();
+      await busPublisher.flush();
       await bus.close();
       await observability.stop();
 

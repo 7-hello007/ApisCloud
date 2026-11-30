@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package apiscloud.ingest.v2;
+
+service Ingest {
+  rpc ReportTelemetry (Telemetry) returns (Receipt);
+  rpc ReportCommandAck (CommandAck) returns (Receipt);
+  rpc ReportHeartbeat (Heartbeat) returns (Receipt);
+  rpc ReportEnvironment (Environment) returns (Receipt);
+  rpc SubmitTask (Task) returns (Receipt);
+}
+
+message Telemetry {
+  string vehicle_id = 1;
+  int64 ts = 2;
+  optional double lat = 3;
+  optional double lng = 4;
+  optional double speed = 5;
+  optional double battery = 6;
+  optional double heading = 7;
+  string status = 8;
+}
+
+message CommandAck {
+  string vehicle_id = 1;
+  string command_id = 2;
+  string status = 3;
+}
+
+message Heartbeat {
+  string vehicle_id = 1;
+  int64 ts = 2;
+  string status = 3;
+}
+
+message Environment {
+  string source_id = 1;
+  string region_id = 2;
+  int64 ts = 3;
+  string condition = 4;
+  optional double visibility_m = 5;
+}
+
+message Point {
+  optional double lat = 1;
+  optional double lng = 2;
+}
+
+message TimeWindow {
+  int64 start = 1;
+  int64 end = 2;
+}
+
+message Task {
+  string task_id = 1;
+  string task_type = 2;
+  Point origin = 3;
+  Point destination = 4;
+  optional int32 priority = 5;
+  TimeWindow time_window = 6;
+  optional string service_level = 7;
+  optional string constraints_json = 8;
+}
+
+message Receipt {
+  string status = 1;
+  string event_id = 2;
+  string task_id = 3;
+  string command_id = 4;
+  string vehicle_id = 5;
+}

@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+node_modules
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+coverage
+.data
+.pids
+logs
+**/*.log
+package-lock.json

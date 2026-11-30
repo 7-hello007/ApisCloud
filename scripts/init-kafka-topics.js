@@ -47,6 +47,13 @@ const TOPIC_CONFIGS = [
       description: '指令回执或写入失败事件',
     }),
   ),
+  ...['events.vehicles.heartbeat', 'events.environment.report'].map((topic) => ({
+    topic,
+    numPartitions: 3,
+    replicationFactor: 1,
+    configEntries: [{ name: 'retention.ms', value: String(24 * 60 * 60 * 1000) }],
+    description: '车辆心跳或环境事件',
+  })),
   {
     topic: 'events.alerts',
     numPartitions: 3,

@@ -1,5 +1,5 @@
 import type { HealthCheckResult } from '@apiscloud/libs';
-import { Kafka, type Consumer, type Producer } from 'kafkajs';
+import { Kafka, type Consumer, type EachMessagePayload, type Producer } from 'kafkajs';
 import type { AppConfig } from '@apiscloud/libs';
 
 import { createEnvelope, parseEnvelope, serializeEnvelope, type Envelope } from '../envelope';
@@ -62,6 +62,21 @@ export class KafkaAdapter implements MessageBus {
     });
   }
 
+  async publishBatch(
+    topic: string,
+    records: { envelope: Envelope; partitionKey: string }[],
+  ): Promise<void> {
+    this.ensureConnected();
+    if (!this.producer) throw new Error('Kafka producer 未初始化');
+    await this.producer.send({
+      topic,
+      messages: records.map(({ envelope, partitionKey }) => ({
+        key: partitionKey,
+        value: serializeEnvelope(envelope),
+      })),
+    });
+  }
+
   async subscribe(
     topic: string,
     handler: MessageHandler,
@@ -76,61 +91,100 @@ export class KafkaAdapter implements MessageBus {
     await consumer.connect();
     await consumer.subscribe({ topic, fromBeginning: false });
 
-    await consumer.run({
-      partitionsConsumedConcurrently: options?.partitionsConsumedConcurrently,
-      eachMessage: async ({ message, partition, heartbeat }) => {
-        if (!options?.deadLetterTopic && !message.value) return;
+    const eachMessage = async ({ message, partition, heartbeat }: EachMessagePayload) => {
+      if (!options?.deadLetterTopic && !message.value) return;
 
-        let failure: unknown;
-        let env: Envelope | undefined;
-        let phase = 'decode';
-        try {
-          if (!message.value) throw new Error('Kafka message has no value');
-          env = parseEnvelope(message.value);
-          if (options?.filter && !options.filter(env)) return;
-          phase = 'handler';
-          for (let attempt = 1; ; attempt++) {
+      let failure: unknown;
+      let env: Envelope | undefined;
+      let phase = 'decode';
+      try {
+        if (!message.value) throw new Error('Kafka message has no value');
+        env = parseEnvelope(message.value);
+        if (options?.filter && !options.filter(env)) return;
+        phase = 'handler';
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await handler(env);
+            return;
+          } catch (err) {
+            if (!options?.deadLetterTopic || attempt >= 3) throw err;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+          await heartbeat();
+        }
+      } catch (err) {
+        failure = err;
+      }
+
+      const error = failure instanceof Error ? failure.message : String(failure);
+      if (!options?.deadLetterTopic) {
+        // eslint-disable-next-line no-console
+        console.error(`[kafka-adapter] 消息处理失败 topic=${topic}: ${error}`);
+        return;
+      }
+      // Kafka 只有在处理器返回成功后才允许推进当前位点。
+      // DLQ 发布失败时抛出，保留源记录供下次消费。
+      const deadLetter = createEnvelope({
+        topic: options.deadLetterTopic,
+        source: kafkaGroupId,
+        trace_id: env?.trace_id,
+        payload: {
+          topic,
+          partition,
+          offset: message.offset,
+          key: message.key?.toString() ?? null,
+          phase,
+          error,
+          envelope: env,
+          raw_base64: env ? undefined : message.value?.toString('base64'),
+        },
+      });
+      await this.publish(options.deadLetterTopic, deadLetter, {
+        partitionKey: `${topic}:${partition}`,
+      });
+    };
+
+    const batchHandler = options?.batchHandler;
+    const concurrency = options?.partitionsConsumedConcurrently;
+    if (batchHandler) {
+      await consumer.run({
+        partitionsConsumedConcurrently: concurrency,
+        eachBatchAutoResolve: false,
+        eachBatch: async (context) => {
+          const { batch, heartbeat, resolveOffset, isRunning, isStale } = context;
+          for (let start = 0; start < batch.messages.length; start += 100) {
+            if (!isRunning() || isStale()) return;
+            const messages = batch.messages.slice(start, start + 100);
             try {
-              await handler(env);
-              return;
-            } catch (err) {
-              if (!options?.deadLetterTopic || attempt >= 3) throw err;
+              const envelopes = messages
+                .map(({ value }) => {
+                  if (!value) throw new Error('Kafka message has no value');
+                  return parseEnvelope(value);
+                })
+                .filter((env) => !options?.filter || options.filter(env));
+              if (envelopes.length) await batchHandler(envelopes);
+              if (!isRunning() || isStale()) return;
+              resolveOffset(messages[messages.length - 1].offset);
+            } catch {
+              for (const message of messages) {
+                if (!isRunning() || isStale()) return;
+                await eachMessage({
+                  message,
+                  topic: batch.topic,
+                  partition: batch.partition,
+                  heartbeat,
+                  pause: context.pause,
+                });
+                resolveOffset(message.offset);
+              }
             }
-            await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
             await heartbeat();
           }
-        } catch (err) {
-          failure = err;
-        }
-
-        const error = failure instanceof Error ? failure.message : String(failure);
-        if (!options?.deadLetterTopic) {
-          // eslint-disable-next-line no-console
-          console.error(`[kafka-adapter] 消息处理失败 topic=${topic}: ${error}`);
-          return;
-        }
-        // Kafka 只有在处理器返回成功后才允许推进当前位点。
-        // DLQ 发布失败时抛出，保留源记录供下次消费。
-        const deadLetter = createEnvelope({
-          topic: options.deadLetterTopic,
-          source: kafkaGroupId,
-          trace_id: env?.trace_id,
-          payload: {
-            topic,
-            partition,
-            offset: message.offset,
-            key: message.key?.toString() ?? null,
-            phase,
-            error,
-            envelope: env,
-            raw_base64: env ? undefined : message.value?.toString('base64'),
-          },
-        });
-        await this.publish(options.deadLetterTopic, deadLetter, {
-          partitionKey: `${topic}:${partition}`,
-        });
-      },
-    });
+        },
+      });
+    } else {
+      await consumer.run({ partitionsConsumedConcurrently: concurrency, eachMessage });
+    }
 
     const consumerKey = `${kafkaGroupId}:${topic}`;
     consumers.set(consumerKey, consumer);

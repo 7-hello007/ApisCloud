@@ -5,6 +5,10 @@ import type { AppConfig } from '@apiscloud/libs';
 import type { GatewayConfig, ProxiedService } from './types';
 
 export function loadGatewayConfig(_appConfig: AppConfig): GatewayConfig {
+  const rateLimitStore = process.env.GATEWAY_RATE_LIMIT_STORE ?? 'memory';
+  if (rateLimitStore !== 'memory' && rateLimitStore !== 'redis') {
+    throw new Error('GATEWAY_RATE_LIMIT_STORE 必须是 memory 或 redis');
+  }
   return {
     port: readInt('GATEWAY_PORT', 9101),
     pluginProfile: process.env.GATEWAY_PROFILE ?? 'core',
@@ -21,6 +25,7 @@ export function loadGatewayConfig(_appConfig: AppConfig): GatewayConfig {
     // 限流
     rateLimitEnabled: readBool('GATEWAY_RATE_LIMIT_ENABLED', true),
     rateLimitMax: readInt('GATEWAY_RATE_LIMIT_MAX', 100),
+    rateLimitStore,
     rateLimitWindowSec: readInt('GATEWAY_RATE_LIMIT_WINDOW_SEC', 60),
   };
 }

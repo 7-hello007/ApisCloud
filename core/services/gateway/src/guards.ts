@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { createAuthMiddleware, createJwt, createRateLimiter, type Logger } from '@apiscloud/libs';
+import {
+  createAuthMiddleware,
+  createJwt,
+  createRateLimiter,
+  type Logger,
+  type RedisWrapper,
+} from '@apiscloud/libs';
 
 export interface GuardContext {
   req: IncomingMessage;
@@ -65,11 +71,13 @@ export interface RateLimitGuardOptions {
   /** 白名单路径（不过限流） */
   exemptPaths: string[];
   logger: Logger;
+  redis?: RedisWrapper;
+  trustForwardedFor?: boolean;
 }
 
 /**
  * 每 IP 限流 guard。
- * 内存版，单进程有效。多实例部署需替换为 Redis 版。
+ * 使用 Redis 时，共用同一 Redis 的网关实例共享每个客户端的配额。
  */
 export function createRateLimitGuard(options: RateLimitGuardOptions): RequestGuard {
   const limiter = createRateLimiter({
@@ -77,7 +85,7 @@ export function createRateLimitGuard(options: RateLimitGuardOptions): RequestGua
     windowSec: options.windowSec,
   });
 
-  return (ctx) => {
+  return async (ctx) => {
     if (!options.enabled) return true;
 
     for (const prefix of options.exemptPaths) {
@@ -86,8 +94,39 @@ export function createRateLimitGuard(options: RateLimitGuardOptions): RequestGua
       }
     }
 
-    const ip = getClientIp(ctx.req);
-    const result = limiter.tryConsume(`ip:${ip}`);
+    const ip = getClientIp(ctx.req, options.trustForwardedFor);
+    const key = `apiscloud:gateway:rate:${ip}`;
+    let result;
+    try {
+      if (options.redis) {
+        const reply = (await options.redis.raw().eval(
+          `
+          local count = redis.call('INCR', KEYS[1])
+          local ttl = redis.call('PTTL', KEYS[1])
+          if ttl < 0 then
+            ttl = tonumber(ARGV[1])
+            redis.call('PEXPIRE', KEYS[1], ttl)
+          end
+          return { count, ttl }
+        `,
+          1,
+          key,
+          options.windowSec * 1000,
+        )) as [number, number];
+        result = {
+          allowed: reply[0] <= options.maxRequests,
+          remaining: Math.max(0, options.maxRequests - reply[0]),
+          resetAt: Date.now() + reply[1],
+        };
+      } else {
+        result = limiter.tryConsume(key);
+      }
+    } catch (err) {
+      options.logger.error({ err }, '限流存储不可用');
+      ctx.res.writeHead(503, { 'Content-Type': 'application/json' });
+      ctx.res.end(JSON.stringify({ error: 'rate_limit_unavailable' }));
+      return false;
+    }
 
     // 写入限流头
     ctx.res.setHeader('X-RateLimit-Limit', String(options.maxRequests));
@@ -108,9 +147,9 @@ export function createRateLimitGuard(options: RateLimitGuardOptions): RequestGua
   };
 }
 
-function getClientIp(req: IncomingMessage): string {
+function getClientIp(req: IncomingMessage, trustForwardedFor?: boolean): string {
   const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.length > 0) {
+  if (trustForwardedFor && typeof xff === 'string' && xff.length > 0) {
     return xff.split(',')[0].trim();
   }
   return req.socket.remoteAddress ?? 'unknown';
