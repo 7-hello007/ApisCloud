@@ -13,7 +13,9 @@ export function Sidebar() {
         </div>
         <div className="ml-3 min-w-0">
           <div className="font-semibold text-surface-100 tracking-tight">ApisCloud</div>
-          <div className="text-[10px] text-surface-500 tracking-[0.18em] uppercase">Fleet Control</div>
+          <div className="text-[10px] text-surface-500 tracking-[0.18em] uppercase">
+            Fleet Control
+          </div>
         </div>
       </div>
 
@@ -44,11 +46,15 @@ export function Sidebar() {
                       <>
                         <span
                           className={`mr-3 w-1.5 h-1.5 rounded-full transition-all ${
-                            isActive ? 'bg-brand-400 shadow-[0_0_9px_rgb(56_189_248_/_0.9)]' : 'bg-surface-700'
+                            isActive
+                              ? 'bg-brand-400 shadow-[0_0_9px_rgb(56_189_248_/_0.9)]'
+                              : 'bg-surface-700'
                           }`}
                         />
                         {item.label}
-                        {isActive && <span className="absolute right-2 w-1 h-4 rounded-full bg-brand-400/80" />}
+                        {isActive && (
+                          <span className="absolute right-2 w-1 h-4 rounded-full bg-brand-400/80" />
+                        )}
                       </>
                     )}
                   </NavLink>

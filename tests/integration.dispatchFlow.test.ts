@@ -261,6 +261,40 @@ describe('integration.dispatchFlow', () => {
   // 用例
   // ============================================================
 
+  it('accepts a concurrent HTTP retry once and stores the MQTT execution receipt', async () => {
+    await publishTelemetry('v-000001');
+    const url = `http://127.0.0.1:${dispatch.observability.port}/api/tasks`;
+    const submit = (task: DispatchTask) =>
+      fetch(url, { method: 'POST', body: JSON.stringify(task) });
+    const task = makeTask({ task_id: 'task-http-ack' });
+    const results = await Promise.all([submit(task), submit(task)]);
+    expect(results.map((res) => res.status)).toEqual([202, 202]);
+    const [first, retry] = await Promise.all(
+      results.map(async (res) => (await res.json()) as { command_id: string; vehicle_id: string }),
+    );
+    expect(first).toEqual(retry);
+    expect(mqttPublisher.calls).toHaveLength(1);
+    expect((await submit({ ...task, priority: 99 })).status).toBe(409);
+
+    mqttSubscriber.getHandler()!(
+      Buffer.from(
+        JSON.stringify({
+          type: 'command_ack',
+          command_id: first.command_id,
+          vehicle_id: first.vehicle_id,
+          status: 'completed',
+        }),
+      ),
+    );
+    await waitFor(() =>
+      mockPg.queries.some((entry) => entry.sql.includes('INSERT INTO dispatch_command_acks')),
+    );
+    expect(
+      mockPg.queries.find((entry) => entry.sql.includes('INSERT INTO dispatch_command_acks'))
+        ?.params,
+    ).toEqual([first.command_id, 'v-000001', 'completed']);
+  });
+
   it('dispatch-core 启动时从插件目录加载三个算法', () => {
     const names = dispatch.registry.names();
     expect(names).toContain('nearest');

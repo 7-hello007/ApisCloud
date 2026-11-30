@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import type { AppConfig } from '@apiscloud/libs';
 import {
@@ -15,6 +16,7 @@ import { loadAlgorithmsFromDir } from './algorithm-loader';
 import { buildDispatchCommand } from './command-builder';
 import { loadDispatchCoreConfig } from './config';
 import { filterCandidates } from './constraints';
+import type { DispatchStore } from './dispatch-store';
 import { commandToEnvelope, telemetryToVehicle } from './mapper';
 import type {
   DispatchAlgorithm,
@@ -24,13 +26,22 @@ import type {
   DispatchTask,
   DispatchVehicle,
 } from './types';
-import { parseTask } from './validation';
+import { DispatchTaskSchema, parseTask } from './validation';
+
+type DispatchResult =
+  | { status: 'dispatched' | 'queued'; command_id: string; vehicle_id: string }
+  | { status: 'no_candidates' | 'unavailable' | 'task_id_conflict' };
+
+const MAX_TASK_BODY_BYTES = 64 * 1024;
+const TASK_DEDUP_MS = 60 * 60 * 1000;
+const MAX_RECENT_TASKS = 10_000;
 
 export interface DispatchCoreServiceOptions {
   config: AppConfig;
   port: number;
   /** 可注入的 MessageBus（测试用） */
   bus?: MessageBus;
+  dispatchStore?: DispatchStore;
   /** 算法插件目录，默认 <repo>/plugins/dispatch */
   algorithmPluginsDir?: string;
 }
@@ -61,6 +72,70 @@ export function createDispatchCoreService(
     port: options.port,
     logLevel: options.config.LOG_LEVEL,
     prettyLogs: options.config.NODE_ENV === 'development',
+    routes: {
+      'DELETE /api/tasks': async (req, res) => {
+        const taskId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('task_id');
+        const send = (code: number, status: string) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ status }));
+        };
+        if (!taskId || taskId.length > 128) return send(400, 'invalid_task_id');
+        if (!options.dispatchStore) return send(503, 'unavailable');
+        try {
+          const status = await options.dispatchStore.cancel(taskId);
+          send(
+            { cancelled: 200, cancellation_queued: 202, not_found: 404, already_finished: 409 }[
+              status
+            ],
+            status,
+          );
+        } catch (err) {
+          observability.logger.error({ err, taskId }, '任务取消失败');
+          send(503, 'unavailable');
+        }
+      },
+      'POST /api/tasks': async (req, res) => {
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        for await (const chunk of req) {
+          bytes += Buffer.byteLength(chunk);
+          if (bytes <= MAX_TASK_BODY_BYTES) chunks.push(Buffer.from(chunk));
+        }
+        const send = (status: number, data: unknown) => {
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+        };
+        if (bytes > MAX_TASK_BODY_BYTES) return send(413, { error: 'task_body_too_large' });
+
+        let input: unknown;
+        try {
+          input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          return send(400, { error: 'invalid_json' });
+        }
+        const parsed = DispatchTaskSchema.safeParse(input);
+        if (!parsed.success)
+          return send(400, { error: 'invalid_task', issues: parsed.error.issues });
+
+        const task = parsed.data as DispatchTask;
+        const fingerprint = JSON.stringify(task);
+        const existing = options.dispatchStore ? undefined : recentTasks.get(task.task_id);
+        if (existing && existing.expiresAt > Date.now() && existing.fingerprint !== fingerprint) {
+          return send(409, { error: 'task_id_conflict' });
+        }
+        const result = await (options.dispatchStore
+          ? handleTask(task)
+          : dispatchOnce(task, fingerprint));
+        const status = {
+          dispatched: 202,
+          queued: 202,
+          no_candidates: 409,
+          unavailable: 503,
+          task_id_conflict: 409,
+        }[result.status];
+        send(status, { task_id: task.task_id, ...result });
+      },
+    },
   });
 
   const bus = options.bus ?? createMessageBus(options.config);
@@ -68,6 +143,31 @@ export function createDispatchCoreService(
   const vehicles = new Map<string, DispatchVehicle>();
   const subscriptions: Subscription[] = [];
   let stopped = false;
+  const recentTasks = new Map<
+    string,
+    { fingerprint: string; expiresAt: number; result: Promise<DispatchResult> }
+  >();
+
+  function dispatchOnce(task: DispatchTask, fingerprint: string): Promise<DispatchResult> {
+    const now = Date.now();
+    const existing = recentTasks.get(task.task_id);
+    if (existing && existing.expiresAt > now) return existing.result;
+
+    for (const [id, record] of recentTasks) {
+      if (record.expiresAt > now) break;
+      recentTasks.delete(id);
+    }
+    if (recentTasks.size >= MAX_RECENT_TASKS) return Promise.resolve({ status: 'unavailable' });
+
+    const result = handleTask(task);
+    recentTasks.set(task.task_id, { fingerprint, result, expiresAt: now + TASK_DEDUP_MS });
+    void result.then((outcome) => {
+      if (outcome.status !== 'dispatched' && outcome.status !== 'queued') {
+        recentTasks.delete(task.task_id);
+      }
+    });
+    return result;
+  }
 
   // 加载算法插件
   const algorithmDir =
@@ -105,9 +205,17 @@ export function createDispatchCoreService(
   /**
    * 处理一个任务：过滤 → 算法 → 构建命令 → 发布。
    */
-  async function handleTask(task: DispatchTask): Promise<void> {
+  async function handleTask(task: DispatchTask): Promise<DispatchResult> {
     const startMs = Date.now();
     try {
+      const stored = await options.dispatchStore?.find(task.task_id);
+      if (stored) {
+        const { command_id, vehicle_id } = stored.envelope.payload;
+        return isDeepStrictEqual(task, stored.request)
+          ? { status: 'queued', command_id, vehicle_id }
+          : { status: 'task_id_conflict' };
+      }
+
       // 1. 硬约束过滤
       const candidates = Array.from(vehicles.values());
       const { passed } = filterCandidates(task, candidates, dcConfig);
@@ -127,7 +235,7 @@ export function createDispatchCoreService(
           { taskId: task.task_id, totalCandidates: candidates.length },
           '无候选车辆',
         );
-        return;
+        return { status: 'no_candidates' };
       }
 
       // 2. 选择算法
@@ -141,7 +249,7 @@ export function createDispatchCoreService(
           result: 'no_algorithm',
         });
         observability.logger.error('无可用算法');
-        return;
+        return { status: 'unavailable' };
       }
 
       // 3. 调算法，失败回退
@@ -167,7 +275,7 @@ export function createDispatchCoreService(
           result: 'empty_output',
         });
         observability.logger.warn({ taskId: task.task_id }, '算法无输出');
-        return;
+        return { status: 'unavailable' };
       }
 
       // 4. 取最优
@@ -180,7 +288,7 @@ export function createDispatchCoreService(
           result: 'invalid_output',
         });
         observability.logger.error({ vehicleId: top.vehicle_id }, '算法返回的车辆不在候选集');
-        return;
+        return { status: 'unavailable' };
       }
 
       // 5. 构建命令 + 签名
@@ -194,6 +302,19 @@ export function createDispatchCoreService(
 
       // 6. 发布 events.commands
       const env = commandToEnvelope(command);
+      if (options.dispatchStore) {
+        const taskRecord = await options.dispatchStore.enqueue(
+          task,
+          env,
+          env.timestamp + dcConfig.signTtlSec * 1000,
+        );
+        if (!isDeepStrictEqual(task, taskRecord.request)) return { status: 'task_id_conflict' };
+        return {
+          status: 'queued',
+          command_id: taskRecord.envelope.payload.command_id,
+          vehicle_id: taskRecord.envelope.payload.vehicle_id,
+        };
+      }
       await bus.publish(TOPICS.EVENTS_COMMANDS, env, {
         partitionKey: command.vehicle_id,
       });
@@ -219,9 +340,15 @@ export function createDispatchCoreService(
         },
         '任务已调度',
       );
+      return {
+        status: 'dispatched',
+        command_id: command.command_id,
+        vehicle_id: command.vehicle_id,
+      };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ taskId: task.task_id, err: message }, '任务处理失败');
+      return { status: 'unavailable' };
     }
   }
 

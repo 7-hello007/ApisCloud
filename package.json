@@ -5,8 +5,8 @@
   "description": "ApisCloud - 蜂云：智能驾驶服务调度系统",
   "packageManager": "pnpm@11.24.0",
   "engines": {
-    "node": ">=20.0.0",
-    "pnpm": ">=9.0.0"
+    "node": ">=24.0.0",
+    "pnpm": ">=11.24.0"
   },
   "author": {
     "name": "Kenny",

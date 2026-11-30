@@ -22,9 +22,9 @@ export interface TelemetryRawDeps {
 export async function handleTelemetryRaw(env: Envelope, deps: TelemetryRawDeps): Promise<void> {
   const payload = extractTelemetryRaw(env);
 
-  await deps.pgWriter.upsertVehicleLatest(payload);
-  await deps.pgWriter.insertTelemetry(payload);
-  await deps.redisWriter.writeVehicleLatest(payload, deps.config.vehicleLatestTtlSec);
+  if (await deps.pgWriter.writeTelemetry(payload, env.id)) {
+    await deps.redisWriter.writeVehicleLatest(payload, deps.config.vehicleLatestTtlSec);
+  }
 
   deps.metrics.dataFlowMessages.inc({
     topic: TOPICS.TELEMETRY_RAW,

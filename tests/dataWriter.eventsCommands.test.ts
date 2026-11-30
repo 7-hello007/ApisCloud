@@ -15,6 +15,9 @@ function createMockPgWriter(): MockPgWriter {
   const commandCalls: unknown[][] = [];
   return {
     commandCalls,
+    async writeTelemetry() {
+      return true;
+    },
     async upsertVehicleLatest() {},
     async insertTelemetry() {},
     async insertAlert() {},

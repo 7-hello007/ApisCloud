@@ -88,13 +88,50 @@ export async function queryRecentAlerts(ctx: QueryContext): Promise<AlertQueryRo
   });
 }
 
+const COMMAND_SELECT = `
+  SELECT dispatch_commands.command_id, dispatch_commands.vehicle_id,
+         dispatch_commands.task_id, dispatch_commands.command_type,
+         CASE
+           WHEN ack.status IS NOT NULL AND ack.status <> 'accepted' THEN ack.status
+           WHEN outbox.envelope->'payload'->>'command_id' = dispatch_commands.command_id
+                AND outbox.cancel_envelope IS NOT NULL AND outbox.cancel_expires_at > now()
+                AND cancel_ack.status IS NULL THEN 'cancel_pending'
+           WHEN ack.status IS NOT NULL THEN ack.status
+           WHEN dispatch_commands.status = 'pending' AND (
+             CASE WHEN dispatch_commands.command_type = 'cancel' THEN outbox.cancel_expires_at
+                  ELSE outbox.expires_at END
+           ) <= now() THEN 'timed_out'
+           ELSE dispatch_commands.status
+         END AS status, dispatch_commands.issued_at
+  FROM dispatch_commands
+  LEFT JOIN dispatch_command_acks ack ON ack.command_id = dispatch_commands.command_id
+    AND ack.vehicle_id = dispatch_commands.vehicle_id
+  LEFT JOIN dispatch_task_outbox outbox ON outbox.task_id = dispatch_commands.task_id
+    AND dispatch_commands.command_id IN (
+      outbox.envelope->'payload'->>'command_id', outbox.cancel_envelope->'payload'->>'command_id'
+    )
+  LEFT JOIN dispatch_command_acks cancel_ack
+    ON cancel_ack.command_id = outbox.cancel_envelope->'payload'->>'command_id'
+    AND cancel_ack.vehicle_id = dispatch_commands.vehicle_id
+`;
+
+export async function queryCommandById(
+  ctx: QueryContext,
+  id: string,
+): Promise<CommandQueryRow | null> {
+  const result = await ctx.pg.query<CommandQueryRow>(
+    `${COMMAND_SELECT} WHERE dispatch_commands.command_id = $1`,
+    [id],
+  );
+  return result.rows[0] ?? null;
+}
+
 /**
  * 查最近的调度命令。
  */
 export async function queryRecentCommands(ctx: QueryContext): Promise<CommandQueryRow[]> {
   const sql = `
-    SELECT command_id, vehicle_id, task_id, command_type, status, issued_at
-    FROM dispatch_commands
+    ${COMMAND_SELECT}
     ORDER BY issued_at DESC
     LIMIT $1
   `;

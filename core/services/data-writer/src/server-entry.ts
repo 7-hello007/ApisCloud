@@ -10,7 +10,7 @@ async function main() {
   const config = loadConfig({ SERVICE_NAME: 'data-writer' });
   const port = Number(process.env.DATA_WRITER_PORT ?? 9104);
 
-  const service = createDataWriterService({ config, port });
+  const service = createDataWriterService({ config, port, publishQueuedTasks: true });
 
   await service.start();
 

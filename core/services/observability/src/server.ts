@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { Logger, HealthRegistry } from '@apiscloud/libs';
 
 import type { ObservabilityMetrics } from './metrics';
+import type { ObservabilityOptions } from './types';
 
 export interface ServerOptions {
   port: number;
@@ -10,6 +11,7 @@ export interface ServerOptions {
   logger: Logger;
   metrics: ObservabilityMetrics;
   health: HealthRegistry;
+  routes?: ObservabilityOptions['routes'];
 }
 
 export interface ObservabilityServer {
@@ -51,6 +53,14 @@ export function createServer(options: ServerOptions): ObservabilityServer {
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(report));
         recordMetrics(method, '/health', status, start);
+        return;
+      }
+
+      const path = url.split('?')[0];
+      const route = options.routes?.[`${method} ${path}`];
+      if (route) {
+        await route(req, res);
+        recordMetrics(method, path, res.statusCode, start);
         return;
       }
 

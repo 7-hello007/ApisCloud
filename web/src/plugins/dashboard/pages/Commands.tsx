@@ -5,9 +5,9 @@ import { Badge, Card, Table, type Column } from '../../../components/ui';
 import type { BadgeVariant } from '../../../components/ui';
 
 function statusVariant(status: string): BadgeVariant {
-  if (status === 'acked') return 'success';
-  if (status === 'pending') return 'info';
-  if (status === 'failed') return 'danger';
+  if (status === 'acked' || status === 'completed') return 'success';
+  if (status === 'pending' || status === 'accepted' || status === 'cancel_pending') return 'info';
+  if (status === 'failed' || status === 'rejected' || status === 'timed_out') return 'danger';
   return 'default';
 }
 
@@ -62,6 +62,7 @@ export function Commands() {
       render: (row) => <span className="font-mono text-xs">{row.command_id.slice(0, 8)}…</span>,
     },
     { key: 'vehicle_id', title: '车辆' },
+    { key: 'task_id', title: '任务 ID' },
     {
       key: 'command_type',
       title: '类型',
@@ -78,7 +79,9 @@ export function Commands() {
     <div className="space-y-5">
       <div>
         <h1 className="page-title text-2xl font-semibold text-surface-100">调度指令</h1>
-        <p className="text-sm text-surface-400 mt-1.5">调度指令审计列表（共 {commands.length} 条）</p>
+        <p className="text-sm text-surface-400 mt-1.5">
+          调度指令审计列表（共 {commands.length} 条）
+        </p>
       </div>
 
       {error && (

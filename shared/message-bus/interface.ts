@@ -5,6 +5,10 @@ import type { Envelope } from './envelope';
 export interface SubscribeOptions {
   /** 消费者组（Kafka 用） */
   groupId?: string;
+  /** Kafka: retry failed records before forwarding them to this topic. */
+  deadLetterTopic?: string;
+  /** Kafka: consume separate partitions concurrently, preserving partition order. */
+  partitionsConsumedConcurrently?: number;
   /** 是否只接收自己关心的消息，返回 false 则跳过 */
   filter?: (env: Envelope) => boolean;
   /** 分区键（Kafka 用） */

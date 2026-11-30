@@ -38,6 +38,15 @@ const TOPIC_CONFIGS = [
     ],
     description: '调度指令（事件，长期保留）',
   },
+  ...['events.commands.acks', 'events.commands.deadletter', 'events.datawriter.deadletter'].map(
+    (topic) => ({
+      topic,
+      numPartitions: 3,
+      replicationFactor: 1,
+      configEntries: [{ name: 'retention.ms', value: String(7 * 24 * 60 * 60 * 1000) }],
+      description: '指令回执或写入失败事件',
+    }),
+  ),
   {
     topic: 'events.alerts',
     numPartitions: 3,

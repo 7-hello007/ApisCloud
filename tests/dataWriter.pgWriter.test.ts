@@ -52,7 +52,7 @@ describe('dataWriter.pgWriter', () => {
 
     expect(pg.queries).toHaveLength(1);
     expect(pg.queries[0].sql).toContain('INSERT INTO vehicle_telemetry');
-    expect(pg.queries[0].params).toHaveLength(8);
+    expect(pg.queries[0].params).toHaveLength(9);
     expect(pg.queries[0].params![0]).toBe('v-000001');
   });
 
@@ -69,7 +69,14 @@ describe('dataWriter.pgWriter', () => {
 
     expect(pg.queries).toHaveLength(1);
     expect(pg.queries[0].sql).toContain('INSERT INTO alerts');
-    expect(pg.queries[0].params).toEqual(['v-000001', 'speed', 'warning', 'speed too high', null]);
+    expect(pg.queries[0].params).toEqual([
+      'v-000001',
+      'speed',
+      'warning',
+      'speed too high',
+      null,
+      null,
+    ]);
   });
 
   it('多次调用写入多次', async () => {

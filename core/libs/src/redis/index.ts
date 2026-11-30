@@ -7,7 +7,7 @@ export interface RedisWrapper {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSec?: number): Promise<void>;
   del(key: string): Promise<void>;
-  hset(key: string, field: string, value: string): Promise<void>;
+  hset(key: string, field: string, value: string, ...fields: string[]): Promise<void>;
   hgetall(key: string): Promise<Record<string, string>>;
   hget(key: string, field: string): Promise<string | null>;
   publish(channel: string, message: string): Promise<void>;
@@ -21,6 +21,7 @@ export function createRedis(config: AppConfig): RedisWrapper {
   const client = new Redis(config.REDIS_URL, {
     lazyConnect: false,
     maxRetriesPerRequest: 3,
+    enableAutoPipelining: true,
     retryStrategy(times) {
       return Math.min(times * 200, 3000);
     },
@@ -48,8 +49,8 @@ export function createRedis(config: AppConfig): RedisWrapper {
       await client.del(key);
     },
 
-    async hset(key, field, value) {
-      await client.hset(key, field, value);
+    async hset(key, field, value, ...fields) {
+      await client.hset(key, field, value, ...fields);
     },
 
     async hgetall(key) {

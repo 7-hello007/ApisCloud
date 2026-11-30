@@ -30,8 +30,8 @@
 
 | 项 | 版本 | 检查命令 |
 |---|---|---|
-| Node.js | ≥ 20 | `node -v` |
-| pnpm | ≥ 9 | `pnpm -v` |
+| Node.js | ≥ 24 | `node -v` |
+| pnpm | 11.24.0 | `pnpm -v` |
 | Docker | ≥ 20 | `docker -v` |
 | Docker Compose | ≥ 2 | `docker compose version` |
 
@@ -444,7 +444,7 @@ make verify-multi-scale  # 多规模验证（500 / 1000 / 2000）
 | 层 | 技术 |
 |---|---|
 | 语言 | TypeScript 5.9 |
-| 运行时 | Node.js 20+ |
+| 运行时 | Node.js 24+ |
 | 包管理 | pnpm 11 |
 | 消息总线 | Kafka 3.7（KRaft） |
 | MQTT | EMQX 5.8 |

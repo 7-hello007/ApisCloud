@@ -27,11 +27,19 @@ describe('e2e.fullPipeline', () => {
       await waitFor(() => env.mockPg.queriesBySql('vehicle_latest').length >= 1);
 
       const latest = env.mockPg.queriesBySql('vehicle_latest')[0];
-      expect(latest.params).toEqual(['v-000001', 'running', 80, 31.2304, 121.4737, 90, 30]);
+      expect(latest.params?.slice(0, 7)).toEqual([
+        'v-000001',
+        'running',
+        80,
+        31.2304,
+        121.4737,
+        90,
+        30,
+      ]);
 
       const telemetry2 = env.mockPg.queriesBySql('vehicle_telemetry');
       expect(telemetry2).toHaveLength(1);
-      expect(telemetry2[0].params).toHaveLength(8);
+      expect(telemetry2[0].params).toHaveLength(10);
     });
 
     it('单条遥测写 Redis 热路径：vehicle:{id}:latest + vehicles:active', async () => {

@@ -93,6 +93,16 @@ export class Vehicle {
   /**
    * 返回状态快照。
    */
+  setDestination(destination: GeoPoint): void {
+    this.target = destination;
+  }
+
+  clearDestination(): void {
+    this.target = null;
+    this.speed = 0;
+    if (this.status === 'running') this.status = 'idle';
+  }
+
   getState(): VehicleState {
     return {
       vehicle_id: this.id,

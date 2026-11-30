@@ -26,6 +26,23 @@ describe('security.commandSignature', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('验证往返 JSONB 后重新排列字段的嵌套 payload', () => {
+    const signed = sig.sign(
+      makeCommand({ payload: { origin: { lng: 121.4, lat: 31.2 }, expires_at: 123 } }),
+    );
+    const reordered = {
+      ...signed,
+      command: {
+        ...signed.command,
+        payload: {
+          expires_at: 123,
+          origin: { lat: 31.2, lng: 121.4 },
+        },
+      },
+    };
+    expect(sig.verify(reordered).ok).toBe(true);
+  });
+
   it('篡改 payload 验证失败', () => {
     const signed = sig.sign(makeCommand());
     signed.command.payload = { lat: 0, lng: 0 };

@@ -60,8 +60,9 @@ info "=== 2. Kafka 主题检查 ==="
 topics=$(docker exec -i "$KAFKA" /opt/kafka/bin/kafka-topics.sh \
   --bootstrap-server localhost:9092 --list 2>/dev/null || echo "")
 
-for t in telemetry.raw telemetry.aggregated events.commands events.alerts; do
-  if echo "$topics" | grep -q "^${t}$"; then
+for t in telemetry.raw telemetry.aggregated events.commands events.alerts \
+  events.commands.acks events.commands.deadletter events.datawriter.deadletter; do
+  if grep -Fxq "$t" <<< "$topics"; then
     check "主题 $t 存在" ok
   else
     check "主题 $t 存在" "缺失"
@@ -99,15 +100,21 @@ done
 # ============================================================
 info "=== 3.5. data-writer 消费积压检查 ==="
 
+group="${DATA_WRITER_CONSUMER_GROUP:-apiscloud-data-writer}--telemetry-raw"
 lag=$(docker exec -i "$KAFKA" /opt/kafka/bin/kafka-consumer-groups.sh \
-  --bootstrap-server localhost:9092 --describe --group apiscloud-data-writer--telemetry-raw 2>/dev/null \
-  | awk 'NR>1 {sum+=$5} END {print sum+0}')
+  --bootstrap-server localhost:9092 --describe --group "$group" 2>/dev/null \
+  | awk -v group="$group" '$1 == group && $2 == "telemetry.raw" && $6 ~ /^[0-9]+$/ {
+      sum += $6; seen = 1
+    } END { if (seen) print sum }')
 
-if [ "$lag" -gt 10000 ]; then
-  warn "data-writer 积压 $lag 条，遥测验证可能受影响"
-  warn "建议：停 simulator + 重置消费位点（见 docs/delivery.V1.md）"
+if [ -z "$lag" ]; then
+  warn "未读取到消费组 $group 的有效位点"
+else
+  if [ "$lag" -gt 10000 ]; then
+    warn "data-writer 积压 $lag 条，遥测验证可能受影响"
+  fi
+  echo "  当前 LAG: $lag"
 fi
-echo "  当前 LAG: $lag"
 
 # ============================================================
 # 4. 遥测端到端

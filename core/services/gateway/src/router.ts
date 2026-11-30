@@ -33,6 +33,9 @@ export function matchRoute(method: string, pathname: string, deps: RouterDeps): 
     const serviceName = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
     const servicePath = slashIdx === -1 ? '/' : rest.slice(slashIdx);
 
+    if (servicePath === '/internal' || servicePath.startsWith('/internal/')) {
+      return { type: 'not-found' };
+    }
     const service = config.proxiedServices.find((s) => s.name === serviceName);
     if (service) {
       return {

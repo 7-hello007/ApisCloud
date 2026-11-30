@@ -1,3 +1,5 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
 import type { Logger } from '@apiscloud/libs';
 
 export interface ObservabilityOptions {
@@ -13,6 +15,7 @@ export interface ObservabilityOptions {
   prettyLogs?: boolean;
   /** 外部注入的 logger，不传则内部创建 */
   logger?: Logger;
+  routes?: Readonly<Record<string, (req: IncomingMessage, res: ServerResponse) => Promise<void>>>;
 }
 
 export interface TracingContext {

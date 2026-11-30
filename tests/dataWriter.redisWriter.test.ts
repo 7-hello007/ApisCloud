@@ -54,8 +54,11 @@ function createMockRedis(): MockRedis {
     async del() {
       return;
     },
-    async hset(key, field, value) {
+    async hset(key, field, value, ...fields) {
       hsets.push({ key, field, value });
+      for (let i = 0; i < fields.length; i += 2) {
+        hsets.push({ key, field: fields[i], value: fields[i + 1] });
+      }
     },
     async hgetall() {
       return {};

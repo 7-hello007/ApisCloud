@@ -16,17 +16,23 @@ export interface MqttWrapper {
   raw(): MqttClient;
 }
 
-export function createMqtt(config: AppConfig): MqttWrapper {
+export function createMqtt(
+  config: AppConfig,
+  session?: { clientId: string; clean: boolean },
+): MqttWrapper {
+  let started = false;
   const client = mqtt.connect(config.MQTT_URL, {
-    clientId: `apiscloud-${config.SERVICE_NAME}-${Math.random().toString(16).slice(2, 10)}`,
+    clientId:
+      session?.clientId ??
+      `apiscloud-${config.SERVICE_NAME}-${Math.random().toString(16).slice(2, 10)}`,
     username: config.MQTT_USERNAME,
     password: config.MQTT_PASSWORD,
-    clean: true,
+    clean: session?.clean ?? true,
     reconnectPeriod: config.NODE_ENV === 'test' ? 0 : 1000,
     connectTimeout: 10_000,
     keepalive: 30,
     // 关键：测试环境不自动连接
-    manualConnect: config.NODE_ENV === 'test',
+    manualConnect: Boolean(session) || config.NODE_ENV === 'test',
   });
 
   client.on('error', (err) => {
@@ -48,6 +54,7 @@ export function createMqtt(config: AppConfig): MqttWrapper {
     },
 
     async subscribe(topic, handler, qos = 0) {
+      const filter = topic.split('/');
       await new Promise<void>((resolve, reject) => {
         client.subscribe(topic, { qos }, (err) => {
           if (err) reject(err);
@@ -55,7 +62,11 @@ export function createMqtt(config: AppConfig): MqttWrapper {
         });
       });
       client.on('message', (t: string, payload: Buffer) => {
-        if (t === topic) {
+        const levels = t.split('/');
+        if (
+          filter.length === levels.length &&
+          filter.every((level, index) => level === '+' || level === levels[index])
+        ) {
           handler(t, payload);
         }
       });
@@ -73,7 +84,10 @@ export function createMqtt(config: AppConfig): MqttWrapper {
           clearTimeout(timeout);
           reject(err);
         });
-        if (client.disconnected) {
+        if (session && !started) {
+          started = true;
+          client.connect();
+        } else if (client.disconnected) {
           client.reconnect();
         }
       });

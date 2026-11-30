@@ -57,6 +57,7 @@ export function createObservabilityService(options: ObservabilityOptions): Obser
     logger,
     metrics,
     health,
+    routes: options.routes,
   });
 
   return {

@@ -112,6 +112,7 @@ export interface DispatchCommandPayload {
   origin: GeoPoint;
   destination?: GeoPoint;
   issued_at: number;
+  expires_at?: number;
   signed: {
     command: {
       command_id: string;

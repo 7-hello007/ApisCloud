@@ -22,7 +22,7 @@ export interface EventsAlertsDeps {
 export async function handleEventsAlerts(env: Envelope, deps: EventsAlertsDeps): Promise<void> {
   const payload = extractAlert(env);
 
-  await deps.pgWriter.insertAlert(payload);
+  await deps.pgWriter.insertAlert(payload, env.id);
   await deps.redisWriter.writeRecentAlert(payload, deps.config.recentAlertsMax);
 
   deps.metrics.dataFlowMessages.inc({

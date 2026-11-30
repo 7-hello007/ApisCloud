@@ -23,18 +23,27 @@ export function createRedisWriter(redis: RedisWrapper): RedisWriter {
       const key = `vehicle:${t.vehicle_id}`;
       const latestKey = `${key}:latest`;
 
-      await redis.set(latestKey, JSON.stringify(t), ttlSec);
-
-      await redis.hset(key, 'status', t.status);
-      await redis.hset(key, 'battery', String(t.battery));
-      await redis.hset(key, 'lat', String(t.lat));
-      await redis.hset(key, 'lng', String(t.lng));
-      await redis.hset(key, 'heading', String(t.heading));
-      await redis.hset(key, 'speed', String(t.speed));
-      await redis.hset(key, 'updated_at', String(t.ts));
-
-      const client = redis.raw();
-      await client.sadd(ACTIVE_VEHICLES_KEY, t.vehicle_id);
+      await Promise.all([
+        redis.set(latestKey, JSON.stringify(t), ttlSec),
+        redis.hset(
+          key,
+          'status',
+          t.status,
+          'battery',
+          String(t.battery),
+          'lat',
+          String(t.lat),
+          'lng',
+          String(t.lng),
+          'heading',
+          String(t.heading),
+          'speed',
+          String(t.speed),
+          'updated_at',
+          String(t.ts),
+        ),
+        redis.raw().sadd(ACTIVE_VEHICLES_KEY, t.vehicle_id),
+      ]);
     },
 
     async writeRecentAlert(a, maxCount) {

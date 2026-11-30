@@ -107,3 +107,5 @@ describe('chargingScheduler.detectors', () => {
     });
   });
 });
+
+export {};

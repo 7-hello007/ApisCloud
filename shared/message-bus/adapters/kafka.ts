@@ -2,7 +2,7 @@ import type { HealthCheckResult } from '@apiscloud/libs';
 import { Kafka, type Consumer, type Producer } from 'kafkajs';
 import type { AppConfig } from '@apiscloud/libs';
 
-import { parseEnvelope, serializeEnvelope, type Envelope } from '../envelope';
+import { createEnvelope, parseEnvelope, serializeEnvelope, type Envelope } from '../envelope';
 import type {
   MessageBus,
   MessageHandler,
@@ -77,19 +77,58 @@ export class KafkaAdapter implements MessageBus {
     await consumer.subscribe({ topic, fromBeginning: false });
 
     await consumer.run({
-      eachMessage: async ({ message }) => {
-        if (!message.value) return;
+      partitionsConsumedConcurrently: options?.partitionsConsumedConcurrently,
+      eachMessage: async ({ message, partition, heartbeat }) => {
+        if (!options?.deadLetterTopic && !message.value) return;
+
+        let failure: unknown;
+        let env: Envelope | undefined;
+        let phase = 'decode';
         try {
-          const env = parseEnvelope(message.value);
-          if (options?.filter && !options.filter(env)) {
-            return;
+          if (!message.value) throw new Error('Kafka message has no value');
+          env = parseEnvelope(message.value);
+          if (options?.filter && !options.filter(env)) return;
+          phase = 'handler';
+          for (let attempt = 1; ; attempt++) {
+            try {
+              await handler(env);
+              return;
+            } catch (err) {
+              if (!options?.deadLetterTopic || attempt >= 3) throw err;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+            await heartbeat();
           }
-          await handler(env);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          // eslint-disable-next-line no-console
-          console.error(`[kafka-adapter] 消息处理失败 topic=${topic}: ${msg}`);
+          failure = err;
         }
+
+        const error = failure instanceof Error ? failure.message : String(failure);
+        if (!options?.deadLetterTopic) {
+          // eslint-disable-next-line no-console
+          console.error(`[kafka-adapter] 消息处理失败 topic=${topic}: ${error}`);
+          return;
+        }
+        // Kafka 只有在处理器返回成功后才允许推进当前位点。
+        // DLQ 发布失败时抛出，保留源记录供下次消费。
+        const deadLetter = createEnvelope({
+          topic: options.deadLetterTopic,
+          source: kafkaGroupId,
+          trace_id: env?.trace_id,
+          payload: {
+            topic,
+            partition,
+            offset: message.offset,
+            key: message.key?.toString() ?? null,
+            phase,
+            error,
+            envelope: env,
+            raw_base64: env ? undefined : message.value?.toString('base64'),
+          },
+        });
+        await this.publish(options.deadLetterTopic, deadLetter, {
+          partitionKey: `${topic}:${partition}`,
+        });
       },
     });
 

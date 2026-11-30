@@ -49,6 +49,10 @@ export const TOPICS = {
   TELEMETRY_AGGREGATED: 'telemetry.aggregated',
 
   /** 指令事件：平台下发给外部系统的调度/取消/充电等指令。事件层。 */
+  COMMAND_ACKS: 'events.commands.acks',
+  COMMAND_DLQ: 'events.commands.deadletter',
+  DATA_WRITER_DLQ: 'events.datawriter.deadletter',
+
   EVENTS_COMMANDS: 'events.commands',
 
   /** 告警事件：异常、围栏越界、电量骤降等。事件层。 */
@@ -61,5 +65,8 @@ export const ALL_TOPICS: TopicName[] = [
   TOPICS.TELEMETRY_RAW,
   TOPICS.TELEMETRY_AGGREGATED,
   TOPICS.EVENTS_COMMANDS,
+  TOPICS.COMMAND_ACKS,
+  TOPICS.COMMAND_DLQ,
+  TOPICS.DATA_WRITER_DLQ,
   TOPICS.EVENTS_ALERTS,
 ];

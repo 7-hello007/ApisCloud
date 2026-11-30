@@ -37,6 +37,7 @@ export function buildDispatchCommand(options: BuildCommandOptions): BuiltCommand
     task_id: task.task_id,
     command_type: 'dispatch',
     payload: {
+      expires_at: issuedAt + signTtlSec,
       origin: task.origin,
       destination: task.destination,
       task_type: task.task_type,
@@ -60,6 +61,7 @@ export function buildDispatchCommand(options: BuildCommandOptions): BuiltCommand
       origin: task.origin,
       destination: task.destination,
       issued_at: issuedAt,
+      expires_at: issuedAt + signTtlSec,
       signed: {
         command: {
           command_id: signed.command.command_id,

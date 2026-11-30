@@ -10,7 +10,11 @@ async function main() {
   const config = loadConfig({ SERVICE_NAME: 'simulator' });
   const port = Number(process.env.SIMULATOR_PORT ?? 9107);
 
-  const service = createSimulatorService({ config, port });
+  const service = createSimulatorService({
+    config,
+    port,
+    commandStateFile: process.env.SIMULATOR_COMMAND_STATE_FILE ?? '.data/simulator-commands.json',
+  });
 
   await service.start();
 

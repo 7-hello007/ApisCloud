@@ -1,11 +1,14 @@
 import http from 'node:http';
 
 import type { HealthCheckResult, Logger, PgClient, RedisWrapper } from '@apiscloud/libs';
+import { validateEnvelope } from '@apiscloud/message-bus';
 import type { ObservabilityMetrics } from '@apiscloud/observability';
 
-import type { DataWriterConfig } from './types';
+import { cancelDispatchTask, enqueueDispatchTask, findDispatchTask } from './dispatch-outbox';
+import type { DataWriterConfig, DispatchCommandPayload } from './types';
 import {
   queryActiveVehicles,
+  queryCommandById,
   queryRecentAlerts,
   queryRecentCommands,
   queryVehicleById,
@@ -45,6 +48,81 @@ export function createDataWriterServer(options: DataWriterServerOptions): DataWr
     res.setHeader('Access-Control-Allow-Origin', '*');
 
     try {
+      if (pathname === '/internal/dispatch/tasks') {
+        const peer = req.socket.remoteAddress;
+        if (peer !== '127.0.0.1' && peer !== '::1' && peer !== '::ffff:127.0.0.1') {
+          res.writeHead(404).end();
+          return;
+        }
+
+        const send = (status: number, data: unknown) => {
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+        };
+        if (method === 'GET') {
+          const id = new URL(url, 'http://localhost').searchParams.get('task_id');
+          if (!id) return send(400, { error: 'missing_task_id' });
+          const task = await findDispatchTask(pg, id);
+          return send(task ? 200 : 404, task);
+        }
+        if (method === 'DELETE') {
+          const id = new URL(url, 'http://localhost').searchParams.get('task_id');
+          if (!id) return send(400, { error: 'missing_task_id' });
+          const status = await cancelDispatchTask(pg, id);
+          return send(
+            { cancelled: 200, cancellation_queued: 202, not_found: 404, already_finished: 409 }[
+              status
+            ],
+            { status },
+          );
+        }
+        if (method !== 'POST') return send(405, { error: 'method_not_allowed' });
+
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += Buffer.byteLength(chunk);
+          if (size <= 128 * 1024) chunks.push(Buffer.from(chunk));
+        }
+        if (size > 128 * 1024) return send(413, { error: 'body_too_large' });
+
+        let body;
+        let envelope;
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          envelope = validateEnvelope(body.envelope);
+        } catch {
+          return send(400, { error: 'invalid_dispatch_task' });
+        }
+        const command = envelope.payload as DispatchCommandPayload;
+        const taskId = body.task?.task_id;
+        if (
+          typeof taskId !== 'string' ||
+          !taskId ||
+          taskId.length > 128 ||
+          command?.payload?.task_id !== taskId ||
+          typeof command?.command_id !== 'string' ||
+          typeof command?.vehicle_id !== 'string' ||
+          envelope.topic !== 'events.commands' ||
+          command.command_type !== 'dispatch' ||
+          !Number.isSafeInteger(body.expiresAt) ||
+          !Number.isFinite(new Date(body.expiresAt).getTime())
+        ) {
+          return send(400, { error: 'invalid_dispatch_task' });
+        }
+        const record = await enqueueDispatchTask(
+          pg,
+          taskId,
+          body.task,
+          {
+            ...envelope,
+            payload: command,
+          },
+          new Date(body.expiresAt),
+        );
+        return send(200, record);
+      }
+
       // /health
       if (pathname === '/health' && method === 'GET') {
         const checks: Record<string, HealthCheckResult> = {};
@@ -127,6 +205,14 @@ export function createDataWriterServer(options: DataWriterServerOptions): DataWr
         const rows = await queryRecentCommands(queryCtx);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ count: rows.length, commands: rows }));
+        return;
+      }
+
+      const commandMatch = pathname.match(/^\/api\/query\/commands\/([^/]+)$/);
+      if (commandMatch && method === 'GET') {
+        const command = await queryCommandById(queryCtx, decodeURIComponent(commandMatch[1]));
+        res.writeHead(command ? 200 : 404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(command ?? { error: 'not_found' }));
         return;
       }
 

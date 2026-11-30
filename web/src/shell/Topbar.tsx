@@ -54,13 +54,17 @@ export function Topbar() {
         <div className="w-1 h-5 rounded-full bg-brand-400 shadow-[0_0_12px_rgb(56_189_248_/_0.6)]" />
         <div>
           <div className="text-sm font-medium text-surface-100">智能驾驶服务调度平台</div>
-          <div className="hidden sm:block text-[10px] text-surface-500 font-mono tracking-wide">INTELLIGENT FLEET ORCHESTRATION</div>
+          <div className="hidden sm:block text-[10px] text-surface-500 font-mono tracking-wide">
+            INTELLIGENT FLEET ORCHESTRATION
+          </div>
         </div>
       </div>
 
       <div className="flex items-center gap-2 sm:gap-4">
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-surface-800/45 border border-surface-700/60 text-[11px] text-surface-300 font-mono">
-          <span className={`w-1.5 h-1.5 rounded-full ${statusColor} shadow-[0_0_8px_currentColor]`} />
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${statusColor} shadow-[0_0_8px_currentColor]`}
+          />
           <span className="capitalize">{statusText}</span>
         </div>
 

@@ -234,7 +234,7 @@ describe('integration.mqttToPg', () => {
     const telemetry = makeTelemetry('v-000001');
     handler!(Buffer.from(JSON.stringify(telemetry)));
 
-    await waitFor(() => mockPg.queries.length >= 2);
+    await waitFor(() => mockPg.queries.length >= 1);
 
     const sqls = mockPg.queries.map((q) => q.sql);
     expect(sqls.some((s) => s.includes('INSERT INTO vehicle_latest'))).toBe(true);
@@ -245,25 +245,25 @@ describe('integration.mqttToPg', () => {
     const handler = mqttSubscriber.getHandler();
     handler!(Buffer.from(JSON.stringify(makeTelemetry('v-000042'))));
 
-    await waitFor(() => mockPg.queries.length >= 2);
+    await waitFor(() => mockPg.queries.length >= 1);
 
     const upsert = mockPg.queries.find((q) => q.sql.includes('vehicle_latest'));
     expect(upsert).toBeDefined();
-    expect(upsert!.params).toEqual(['v-000042', 'running', 80, 31.23, 121.47, 90, 30]);
+    expect(upsert!.params?.slice(0, 7)).toEqual(['v-000042', 'running', 80, 31.23, 121.47, 90, 30]);
   });
 
   it('INSERT vehicle_telemetry 的参数含 ISO 时间戳', async () => {
     const handler = mqttSubscriber.getHandler();
     handler!(Buffer.from(JSON.stringify(makeTelemetry('v-000001'))));
 
-    await waitFor(() => mockPg.queries.length >= 2);
+    await waitFor(() => mockPg.queries.length >= 1);
 
     const insert = mockPg.queries.find((q) => q.sql.includes('vehicle_telemetry'));
     expect(insert).toBeDefined();
-    expect(insert!.params).toHaveLength(8);
+    expect(insert!.params).toHaveLength(10);
     expect(insert!.params![0]).toBe('v-000001');
-    expect(typeof insert!.params![1]).toBe('string');
-    expect(insert!.params![1]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(typeof insert!.params![7]).toBe('string');
+    expect(insert!.params![7]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it('遥测同时写 Redis 热路径', async () => {
@@ -335,7 +335,7 @@ describe('integration.mqttToPg', () => {
       handler!(Buffer.from(JSON.stringify(makeTelemetry(`v-${String(i + 1).padStart(6, '0')}`))));
     }
 
-    await waitFor(() => mockPg.queries.length >= 6);
+    await waitFor(() => mockPg.queries.length >= 3);
 
     const upserts = mockPg.queries.filter((q) => q.sql.includes('vehicle_latest'));
     expect(upserts.map((q) => q.params![0])).toEqual(['v-000001', 'v-000002', 'v-000003']);
@@ -348,7 +348,7 @@ describe('integration.mqttToPg', () => {
       handler!(Buffer.from(JSON.stringify(makeTelemetry(`v-${String(i + 1).padStart(6, '0')}`))));
     }
 
-    await waitFor(() => mockPg.queries.length >= 200);
+    await waitFor(() => mockPg.queries.length >= 100);
 
     const upserts = mockPg.queries.filter((q) => q.sql.includes('vehicle_latest'));
     expect(upserts).toHaveLength(100);
@@ -388,7 +388,7 @@ describe('integration.mqttToPg', () => {
       handler!(Buffer.from(JSON.stringify(makeTelemetry(`v-${String(i + 1).padStart(6, '0')}`))));
     }
 
-    await waitFor(() => mockPg.queries.length >= 1000, { timeoutMs: 10000 });
+    await waitFor(() => mockPg.queries.length >= 500, { timeoutMs: 10000 });
 
     const upserts = mockPg.queries.filter((q) => q.sql.includes('vehicle_latest'));
     const inserts = mockPg.queries.filter((q) => q.sql.includes('vehicle_telemetry'));

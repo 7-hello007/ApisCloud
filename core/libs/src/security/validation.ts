@@ -57,6 +57,15 @@ export const SafeName = z
 export const VehicleId = z.string().min(1).max(128);
 
 /** 任务 ID */
+export const CommandAckSchema = z.object({
+  type: z.literal('command_ack'),
+  command_id: z.string().min(1).max(128),
+  vehicle_id: VehicleId,
+  status: z.enum(['accepted', 'rejected', 'completed', 'failed', 'cancelled']),
+});
+
+export type CommandAck = z.infer<typeof CommandAckSchema>;
+
 export const TaskId = z.string().min(1).max(128);
 
 /** 经纬度 */

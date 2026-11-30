@@ -23,6 +23,11 @@ function createMockPgWriter(): MockPgWriter {
     upsertCalls,
     telemetryCalls,
     alertCalls,
+    async writeTelemetry(t) {
+      await this.upsertVehicleLatest(t);
+      await this.insertTelemetry(t);
+      return true;
+    },
     async upsertVehicleLatest(t) {
       upsertCalls.push([t]);
     },
@@ -113,6 +118,28 @@ describe('dataWriter.handlers', () => {
       expect(pgWriter.telemetryCalls).toHaveLength(1);
       expect(redisWriter.latestCalls).toHaveLength(1);
       expect(redisWriter.latestCalls[0][1]).toBe(60);
+    });
+
+    it('历史遥测重放不会覆盖 Redis 中的新状态', async () => {
+      const pgWriter = createMockPgWriter();
+      jest.spyOn(pgWriter, 'writeTelemetry').mockResolvedValue(false);
+      const redisWriter = createMockRedisWriter();
+      const env = createEnvelope({
+        topic: TOPICS.TELEMETRY_RAW,
+        source: 'ingest',
+        payload: telemetry,
+      });
+
+      await handleTelemetryRaw(env, {
+        pgWriter,
+        redisWriter,
+        logger,
+        metrics: createMockMetrics(),
+        config,
+      });
+
+      expect(pgWriter.writeTelemetry).toHaveBeenCalledWith(telemetry, env.id);
+      expect(redisWriter.latestCalls).toHaveLength(0);
     });
 
     it('递增 dataFlowMessages 指标', async () => {

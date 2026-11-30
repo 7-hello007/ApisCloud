@@ -37,11 +37,12 @@ export type { AuthOptions, AuthResult, AuthenticatedRequest } from './auth';
 // 输入验证
 // ============================================================
 export { createValidation } from './validation';
-export type { ValidationContext } from './validation';
+export type { ValidationContext, CommandAck } from './validation';
 export {
   SafeString,
   SafeName,
   VehicleId,
+  CommandAckSchema,
   TaskId,
   Latitude,
   Longitude,

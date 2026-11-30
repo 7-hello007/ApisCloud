@@ -1,4 +1,5 @@
 import {
+  CommandAckSchema,
   createPg,
   createRedis,
   type AppConfig,
@@ -15,11 +16,12 @@ import {
 import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
 
 import { loadDataWriterConfig } from './config';
+import { publishDispatchOutbox } from './dispatch-outbox';
 import { handleEventsAlerts } from './handlers/events-alerts';
 import { handleEventsCommands } from './handlers/events-commands';
 import { handleTelemetryAggregated } from './handlers/telemetry-aggregated';
 import { handleTelemetryRaw } from './handlers/telemetry-raw';
-import { createPgWriter, type PgWriter } from './pg-writer';
+import { createPgWriter, saveCommandAck, type PgWriter } from './pg-writer';
 import { createRedisWriter, type RedisWriter } from './redis-writer';
 import { createDataWriterServer, type DataWriterServer } from './server';
 import type { DataWriterConfig } from './types';
@@ -30,6 +32,7 @@ export interface DataWriterServiceOptions {
   pg?: PgClient;
   redis?: RedisWrapper;
   bus?: MessageBus;
+  publishQueuedTasks?: boolean;
 }
 
 export interface DataWriterService {
@@ -60,6 +63,26 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
 
   const subscriptions: Subscription[] = [];
   let stopped = false;
+  let outboxTimer: NodeJS.Timeout | undefined;
+  let outboxRun: Promise<void> | undefined;
+
+  async function pollOutbox(): Promise<void> {
+    try {
+      for (let count = 0; !stopped && count < 25; count++) {
+        if (!(await publishDispatchOutbox(pg, bus))) break;
+      }
+    } catch (err) {
+      observability.logger.error({ err }, '待发送调度指令处理失败');
+    } finally {
+      if (!stopped) scheduleOutbox();
+    }
+  }
+
+  function scheduleOutbox(): void {
+    outboxTimer = setTimeout(() => {
+      outboxRun = pollOutbox();
+    }, 250);
+  }
 
   async function onTelemetryRaw(env: Envelope): Promise<void> {
     try {
@@ -73,6 +96,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, 'telemetry.raw 处理失败');
+      throw err;
     }
   }
 
@@ -86,6 +110,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, 'telemetry.aggregated 处理失败');
+      throw err;
     }
   }
 
@@ -101,6 +126,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, 'events.alerts 处理失败');
+      throw err;
     }
   }
 
@@ -114,6 +140,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, 'events.commands 处理失败');
+      throw err;
     }
   }
 
@@ -140,25 +167,34 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
       // 不启动 observability 的 HTTP 服务器，用 data-writer 自己的
       await server.start();
 
-      const sub1 = await bus.subscribe(TOPICS.TELEMETRY_RAW, onTelemetryRaw, {
+      const writeOptions = {
         groupId: dwConfig.consumerGroup,
-      });
+        deadLetterTopic: TOPICS.DATA_WRITER_DLQ,
+        partitionsConsumedConcurrently: 6,
+      };
+      const sub1 = await bus.subscribe(TOPICS.TELEMETRY_RAW, onTelemetryRaw, writeOptions);
       subscriptions.push(sub1);
 
-      const sub2 = await bus.subscribe(TOPICS.TELEMETRY_AGGREGATED, onTelemetryAggregated, {
-        groupId: dwConfig.consumerGroup,
-      });
+      const sub2 = await bus.subscribe(
+        TOPICS.TELEMETRY_AGGREGATED,
+        onTelemetryAggregated,
+        writeOptions,
+      );
       subscriptions.push(sub2);
 
-      const sub3 = await bus.subscribe(TOPICS.EVENTS_ALERTS, onEventsAlerts, {
-        groupId: dwConfig.consumerGroup,
-      });
+      const sub3 = await bus.subscribe(TOPICS.EVENTS_ALERTS, onEventsAlerts, writeOptions);
       subscriptions.push(sub3);
 
-      const sub4 = await bus.subscribe(TOPICS.EVENTS_COMMANDS, onEventsCommands, {
-        groupId: dwConfig.consumerGroup,
-      });
+      const sub4 = await bus.subscribe(TOPICS.EVENTS_COMMANDS, onEventsCommands, writeOptions);
       subscriptions.push(sub4);
+
+      const ackSub = await bus.subscribe(
+        TOPICS.COMMAND_ACKS,
+        async (env) => saveCommandAck(pg, CommandAckSchema.parse(env.payload)),
+        writeOptions,
+      );
+      subscriptions.push(ackSub);
+      if (options.publishQueuedTasks) scheduleOutbox();
 
       observability.logger.info(
         {
@@ -178,6 +214,8 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     async stop() {
       if (stopped) return;
       stopped = true;
+      clearTimeout(outboxTimer);
+      await outboxRun;
 
       for (const sub of subscriptions) {
         await sub.unsubscribe();

@@ -1,5 +1,11 @@
-import { createCommandSignature, type AppConfig, type SignedCommand } from '@apiscloud/libs';
 import {
+  CommandAckSchema,
+  createCommandSignature,
+  type AppConfig,
+  type SignedCommand,
+} from '@apiscloud/libs';
+import {
+  createEnvelope,
   createMessageBus,
   TOPICS,
   type Envelope,
@@ -66,6 +72,12 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
   async function handleUplink(payload: Buffer): Promise<void> {
     try {
       const raw = JSON.parse(payload.toString('utf-8'));
+      if (raw?.type === 'command_ack') {
+        const ack = CommandAckSchema.parse(raw);
+        const env = createEnvelope({ topic: TOPICS.COMMAND_ACKS, source: 'ingest', payload: ack });
+        await busPublisher.publish(TOPICS.COMMAND_ACKS, env, ack.vehicle_id);
+        return;
+      }
       const parsed = UplinkTelemetrySchema.safeParse(raw);
       if (!parsed.success) {
         observability.logger.warn({ issues: parsed.error.issues }, '上行数据校验失败');
@@ -110,6 +122,22 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
           ttlSec: ingestConfig.signTtlSec,
         });
         const result = verifier.verify(signed);
+        if (cmd.command_type === 'cancel') {
+          const target = (cmd.payload as { target_command_id?: unknown }).target_command_id;
+          const signedTarget = (
+            signed.command.payload as { target_command_id?: unknown } | undefined
+          )?.target_command_id;
+          if (
+            typeof target !== 'string' ||
+            target !== signedTarget ||
+            signed.command.command_type !== 'cancel' ||
+            signed.command.command_id !== cmd.command_id ||
+            signed.command.vehicle_id !== cmd.vehicle_id
+          ) {
+            observability.logger.warn({ commandId: cmd.command_id }, '撤销指令与签名内容不匹配');
+            return;
+          }
+        }
         if (!result.ok) {
           observability.logger.warn(
             { commandId: cmd.command_id, reason: result.error },
@@ -129,6 +157,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, '下行处理失败');
+      throw err;
     }
   }
 
@@ -150,6 +179,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
         TOPICS.EVENTS_COMMANDS,
         ingestConfig.consumerGroup,
         handleDownlink,
+        TOPICS.COMMAND_DLQ,
       );
       subscriptions.push(sub);
 

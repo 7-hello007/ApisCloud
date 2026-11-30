@@ -143,6 +143,9 @@ if [ "$START_INFRA" = true ]; then
   info "等待 Kafka 就绪..."
   sleep 5
   make init-topics
+  docker compose -f docker-compose.infra.yml exec -T postgres \
+    sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < deploy/postgres/002-reliable-writes.sql
   ok "基础设施已启动"
 fi
 

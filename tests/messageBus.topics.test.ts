@@ -1,8 +1,8 @@
 import { ALL_TOPICS, TOPICS } from '@apiscloud/message-bus';
 
 describe('messageBus.topics', () => {
-  it('TOPICS 有 4 个主题', () => {
-    expect(Object.keys(TOPICS)).toHaveLength(4);
+  it('TOPICS 有 7 个主题', () => {
+    expect(Object.keys(TOPICS)).toHaveLength(7);
   });
 
   it('主题名符合命名规范', () => {
@@ -28,8 +28,8 @@ describe('messageBus.topics', () => {
     expect(TOPICS.EVENTS_ALERTS).toBe('events.alerts');
   });
 
-  it('ALL_TOPICS 包含全部 4 个主题', () => {
-    expect(ALL_TOPICS).toHaveLength(4);
+  it('ALL_TOPICS 包含全部 7 个主题', () => {
+    expect(ALL_TOPICS).toHaveLength(7);
     expect(ALL_TOPICS).toContain(TOPICS.TELEMETRY_RAW);
     expect(ALL_TOPICS).toContain(TOPICS.TELEMETRY_AGGREGATED);
     expect(ALL_TOPICS).toContain(TOPICS.EVENTS_COMMANDS);

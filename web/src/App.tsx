@@ -46,7 +46,11 @@ export function App() {
   }, []);
 
   if (!ready) {
-    return <div className="h-full flex items-center justify-center bg-surface-950 text-surface-400">加载中…</div>;
+    return (
+      <div className="h-full flex items-center justify-center bg-surface-950 text-surface-400">
+        加载中…
+      </div>
+    );
   }
 
   return (

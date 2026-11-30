@@ -32,13 +32,24 @@ export interface CommandSignatureOptions {
  * 生成命令的规范化字符串。
  * 顺序固定，避免 JSON key 顺序不同导致签名不一致。
  */
-function canonicalize(command: SignableCommand): string {
+function canonicalize(command: SignableCommand, sortPayload: boolean): string {
+  const payload = sortPayload
+    ? JSON.stringify(command.payload, (_key, value: unknown) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+        const object = value as Record<string, unknown>;
+        return Object.fromEntries(
+          Object.keys(object)
+            .sort()
+            .map((key) => [key, object[key]]),
+        );
+      })
+    : JSON.stringify(command.payload);
   return [
     command.command_id,
     command.vehicle_id,
     command.task_id ?? '',
     command.command_type,
-    JSON.stringify(command.payload),
+    payload,
     String(command.issued_at),
   ].join('|');
 }
@@ -50,8 +61,10 @@ function canonicalize(command: SignableCommand): string {
 export function createCommandSignature(options: CommandSignatureOptions): CommandSignatureContext {
   const { secret, ttlSec = COMMAND_SIGNATURE_TTL_SEC } = options;
 
-  function computeSignature(command: SignableCommand): string {
-    return createHmac(COMMAND_SIGN_ALGORITHM, secret).update(canonicalize(command)).digest('hex');
+  function computeSignature(command: SignableCommand, sortPayload = true): string {
+    return createHmac(COMMAND_SIGN_ALGORITHM, secret)
+      .update(canonicalize(command, sortPayload))
+      .digest('hex');
   }
 
   return {
@@ -84,7 +97,8 @@ export function createCommandSignature(options: CommandSignatureOptions): Comman
       if (expectedBuf.length !== actualBuf.length) {
         return { ok: false, error: '签名长度不匹配' };
       }
-      if (!timingSafeEqual(expectedBuf, actualBuf)) {
+      const legacyBuf = () => Buffer.from(computeSignature(command, false), 'hex');
+      if (!timingSafeEqual(expectedBuf, actualBuf) && !timingSafeEqual(legacyBuf(), actualBuf)) {
         return { ok: false, error: '签名校验失败' };
       }
 

@@ -8,7 +8,7 @@
 
 | 方式 | 用途 | 依赖 | 启动时间 |
 |---|---|---|---|
-| 本地开发 | 开发、调试 | Node 20+、pnpm 9+、Docker | ~2 分钟 |
+| 本地开发 | 开发、调试 | Node 24+、pnpm 11.24.0、Docker | ~2 分钟 |
 | Docker Compose | 演示、集成测试 | Docker、Docker Compose | ~5 分钟 |
 | 云端 K8s | 生产（预留） | K8s 集群、镜像仓库 | — |
 

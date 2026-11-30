@@ -1,5 +1,6 @@
 import { loadConfig } from '@apiscloud/libs';
 
+import { createDispatchStore } from './dispatch-store';
 import { createDispatchCoreService } from './service';
 
 /**
@@ -10,7 +11,11 @@ async function main() {
   const config = loadConfig({ SERVICE_NAME: 'dispatch-core' });
   const port = Number(process.env.DISPATCH_CORE_PORT ?? 9105);
 
-  const service = createDispatchCoreService({ config, port });
+  const service = createDispatchCoreService({
+    config,
+    port,
+    dispatchStore: createDispatchStore(Number(process.env.DATA_WRITER_PORT ?? 9104)),
+  });
 
   await service.start();
 
