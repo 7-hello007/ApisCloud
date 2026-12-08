@@ -13,10 +13,14 @@ import {
   type MessageBus,
   type Subscription,
 } from '@apiscloud/message-bus';
-import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
+import {
+  createObservabilityService,
+  createServiceTracing,
+  type ObservabilityService,
+} from '@apiscloud/observability';
 
 import { loadDataWriterConfig } from './config';
-import { publishDispatchOutbox } from './dispatch-outbox';
+import { findDispatchTrace, publishDispatchOutbox } from './dispatch-outbox';
 import { handleEventsAlerts } from './handlers/events-alerts';
 import { handleEventsCommands } from './handlers/events-commands';
 import { handleTelemetryAggregated } from './handlers/telemetry-aggregated';
@@ -46,6 +50,7 @@ export interface DataWriterService {
 
 export function createDataWriterService(options: DataWriterServiceOptions): DataWriterService {
   const dwConfig = loadDataWriterConfig(options.config);
+  const tracing = createServiceTracing('data-writer');
 
   const observability = createObservabilityService({
     service: 'data-writer',
@@ -70,7 +75,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
   async function pollOutbox(): Promise<void> {
     try {
       for (let count = 0; !stopped && count < 25; count++) {
-        if (!(await publishDispatchOutbox(pg, bus))) break;
+        if (!(await publishDispatchOutbox(pg, bus, tracing))) break;
       }
     } catch (err) {
       observability.logger.error({ err }, '待发送调度指令处理失败');
@@ -87,13 +92,15 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
 
   async function onTelemetryRaw(env: Envelope): Promise<void> {
     try {
-      await handleTelemetryRaw(env, {
-        pgWriter,
-        redisWriter,
-        logger: observability.logger,
-        metrics: observability.metrics,
-        config: dwConfig,
-      });
+      await tracing.consume('telemetry.persist', [env], () =>
+        handleTelemetryRaw(env, {
+          pgWriter,
+          redisWriter,
+          logger: observability.logger,
+          metrics: observability.metrics,
+          config: dwConfig,
+        }),
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, 'telemetry.raw 处理失败');
@@ -153,6 +160,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
     redis,
     pg,
     config: dwConfig,
+    tracing,
   });
 
   return {
@@ -176,42 +184,58 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
       const sub1 = await bus.subscribe(TOPICS.TELEMETRY_RAW, onTelemetryRaw, {
         ...writeOptions,
         async batchHandler(events) {
-          const latest = await writeTelemetryBatch(
-            pg,
-            events.map((event) => ({
-              id: event.id,
-              payload: extractTelemetryRaw(event),
-            })),
-          );
-          await Promise.all(
-            latest.map((payload) =>
-              redisWriter.writeVehicleLatest(payload, dwConfig.vehicleLatestTtlSec),
-            ),
-          );
-          observability.metrics.dataFlowMessages.inc(
-            { topic: TOPICS.TELEMETRY_RAW, direction: 'in' },
-            events.length,
-          );
+          await tracing.consume('telemetry.persist', events, async () => {
+            const latest = await writeTelemetryBatch(
+              pg,
+              events.map((event) => ({
+                id: event.id,
+                payload: extractTelemetryRaw(event),
+              })),
+            );
+            await Promise.all(
+              latest.map((payload) =>
+                redisWriter.writeVehicleLatest(payload, dwConfig.vehicleLatestTtlSec),
+              ),
+            );
+            observability.metrics.dataFlowMessages.inc(
+              { topic: TOPICS.TELEMETRY_RAW, direction: 'in' },
+              events.length,
+            );
+          });
         },
       });
       subscriptions.push(sub1);
 
       const sub2 = await bus.subscribe(
         TOPICS.TELEMETRY_AGGREGATED,
-        onTelemetryAggregated,
+        (env) => tracing.resume('telemetry.aggregate.cache', env, () => onTelemetryAggregated(env)),
         writeOptions,
       );
       subscriptions.push(sub2);
 
-      const sub3 = await bus.subscribe(TOPICS.EVENTS_ALERTS, onEventsAlerts, writeOptions);
+      const sub3 = await bus.subscribe(
+        TOPICS.EVENTS_ALERTS,
+        (env) => tracing.resume('alert.persist', env, () => onEventsAlerts(env)),
+        writeOptions,
+      );
       subscriptions.push(sub3);
 
-      const sub4 = await bus.subscribe(TOPICS.EVENTS_COMMANDS, onEventsCommands, writeOptions);
+      const sub4 = await bus.subscribe(
+        TOPICS.EVENTS_COMMANDS,
+        (env) => tracing.resume('dispatch.audit.persist', env, () => onEventsCommands(env)),
+        writeOptions,
+      );
       subscriptions.push(sub4);
 
       const ackSub = await bus.subscribe(
         TOPICS.COMMAND_ACKS,
-        async (env) => saveCommandAck(pg, CommandAckSchema.parse(env.payload)),
+        async (env) => {
+          const ack = CommandAckSchema.parse(env.payload);
+          const persist = () => saveCommandAck(pg, ack);
+          if (!tracing.enabled) return persist();
+          const dispatch = await findDispatchTrace(pg, ack.command_id, ack.vehicle_id);
+          return tracing.resume('dispatch.ack.persist', dispatch ?? env, persist, env);
+        },
         writeOptions,
       );
       subscriptions.push(ackSub);
@@ -247,6 +271,7 @@ export function createDataWriterService(options: DataWriterServiceOptions): Data
       await bus.close();
       await pg.close();
       await redis.close();
+      await tracing.stop();
 
       observability.logger.info('data-writer 服务已停止');
     },

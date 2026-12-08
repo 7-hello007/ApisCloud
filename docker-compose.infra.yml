@@ -25,7 +25,7 @@ services:
       POSTGRES_DB: ${PG_DATABASE:-apiscloud}
       TZ: Asia/Shanghai
     ports:
-      - '${PG_PORT:-5432}:5432'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${PG_PORT:-5432}:5432'
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
     command: ['redis-server', '/usr/local/etc/redis/redis.conf']
     ports:
-      - '${REDIS_PORT:-6379}:6379'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379'
     volumes:
       - redis_data:/data
       - ./deploy/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
@@ -72,10 +72,10 @@ services:
       EMQX_DASHBOARD__DEFAULT_USERNAME: admin
       EMQX_DASHBOARD__DEFAULT_PASSWORD: apiscloud
     ports:
-      - '${MQTT_PORT:-11883}:1883'
-      - '${MQTT_WS_PORT:-8083}:8083'
-      - '${MQTT_SSL_PORT:-8883}:8883'
-      - '${EMQX_DASHBOARD_PORT:-18083}:18083'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${MQTT_PORT:-11883}:1883'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${MQTT_WS_PORT:-8083}:8083'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${MQTT_SSL_PORT:-8883}:8883'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${EMQX_DASHBOARD_PORT:-18083}:18083'
     volumes:
       - emqx_data:/opt/emqx/data
     networks:
@@ -109,7 +109,7 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 72
       CLUSTER_ID: apiscloud-kraft-cluster
     ports:
-      - '${KAFKA_PORT:-29092}:29092'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${KAFKA_PORT:-29092}:29092'
     volumes:
       - kafka_data:/var/lib/kafka/data
     networks:
@@ -139,12 +139,14 @@ services:
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=15d'
       - '--web.enable-lifecycle'
+      - '--web.enable-remote-write-receiver'
     ports:
-      - '${PROMETHEUS_PORT:-9090}:9090'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090'
     extra_hosts:
       - 'host.docker.internal:${HOST_IP:-host-gateway}'
     volumes:
       - ./monitor/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitor/prometheus/targets.host.yml:/etc/prometheus/apiscloud-services.yml:ro
       - prometheus_data:/prometheus
     networks:
       - apiscloud
@@ -163,7 +165,7 @@ services:
     restart: unless-stopped
     command: ['-config.file=/etc/loki/loki-config.yml']
     ports:
-      - '${LOKI_PORT:-3100}:3100'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${LOKI_PORT:-3100}:3100'
     volumes:
       - ./monitor/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
       - loki_data:/loki
@@ -188,7 +190,7 @@ services:
       GF_INSTALL_PLUGINS: ''
       TZ: Asia/Shanghai
     ports:
-      - '${GRAFANA_PORT:-13000}:3000'
+      - '${INFRA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-13000}:3000'
     extra_hosts:
       - 'host.docker.internal:${HOST_IP:-host-gateway}'
     volumes:

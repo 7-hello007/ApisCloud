@@ -13,11 +13,15 @@ x-app: &app
     PG_DATABASE: ${PG_DATABASE:-apiscloud}
     REDIS_URL: redis://redis:6379
     GATEWAY_AUTH_ENABLED: 'true'
+    GATEWAY_RBAC_ENABLED: 'true'
     GATEWAY_RATE_LIMIT_STORE: redis
     JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
     INGEST_VERIFY_SIGNATURE: 'true'
     DISPATCH_SIGN_SECRET: ${DISPATCH_SIGN_SECRET:?Set DISPATCH_SIGN_SECRET}
     INGEST_UPLINK_TOKEN: ${INGEST_UPLINK_TOKEN:?Set INGEST_UPLINK_TOKEN}
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+    OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
+    OTEL_TRACES_SAMPLER_ARG: '${OTEL_TRACES_SAMPLER_ARG:-0.1}'
     INGEST_GRPC_ADDRESS: '0.0.0.0:50051'
 
 x-peer: &peer
@@ -28,6 +32,10 @@ x-peer: &peer
       condition: service_started
 
 services:
+  prometheus:
+    volumes:
+      - ./monitor/prometheus/targets.compose.yml:/etc/prometheus/apiscloud-services.yml:ro
+
   gateway:
     <<: *app
     build:

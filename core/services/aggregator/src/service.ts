@@ -6,7 +6,13 @@ import {
   type MessageBus,
   type Subscription,
 } from '@apiscloud/message-bus';
-import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
+import {
+  createObservabilityService,
+  createServiceTracing,
+  currentTrace,
+  type ObservabilityService,
+  type TraceCarrier,
+} from '@apiscloud/observability';
 
 import { aggregate } from './aggregator';
 import { loadAggregatorConfig } from './config';
@@ -39,6 +45,7 @@ export interface AggregatorService {
  */
 export function createAggregatorService(options: AggregatorServiceOptions): AggregatorService {
   const cfg = loadAggregatorConfig(options.config);
+  const tracing = createServiceTracing('aggregator');
 
   const observability = createObservabilityService({
     service: 'aggregator',
@@ -50,6 +57,7 @@ export function createAggregatorService(options: AggregatorServiceOptions): Aggr
 
   const bus = options.bus ?? createMessageBus(options.config);
   const window = options.window ?? new AggregationWindow();
+  let inputs = new Map<string, TraceCarrier>();
 
   const subscriptions: Subscription[] = [];
   let timer: NodeJS.Timeout | null = null;
@@ -62,6 +70,13 @@ export function createAggregatorService(options: AggregatorServiceOptions): Aggr
     try {
       const payload = extractTelemetryRaw(env);
       window.push(payload);
+      if (tracing.enabled && env.trace_flags === 1 && inputs.size < 32) {
+        inputs.set(env.trace_id, {
+          trace_id: env.trace_id,
+          span_id: env.span_id,
+          trace_flags: env.trace_flags,
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       observability.logger.error({ err: message }, '遥测处理失败');
@@ -73,6 +88,8 @@ export function createAggregatorService(options: AggregatorServiceOptions): Aggr
    */
   async function flush(): Promise<void> {
     const snapshots = window.drain();
+    const windowInputs = inputs;
+    inputs = new Map();
     const windowEnd = Date.now();
     const windowStart = windowEnd - cfg.windowMs;
 
@@ -87,9 +104,13 @@ export function createAggregatorService(options: AggregatorServiceOptions): Aggr
 
     try {
       const env = aggregatedToEnvelope(payload);
-      await bus.publish(TOPICS.TELEMETRY_AGGREGATED, env, {
-        partitionKey: cfg.region,
-      });
+      await tracing.publishAggregate(TOPICS.TELEMETRY_AGGREGATED, windowInputs.values(), () =>
+        bus.publish(
+          TOPICS.TELEMETRY_AGGREGATED,
+          { ...env, ...currentTrace() },
+          { partitionKey: cfg.region },
+        ),
+      );
 
       observability.metrics.dataFlowMessages.inc({
         topic: TOPICS.TELEMETRY_AGGREGATED,
@@ -173,6 +194,7 @@ export function createAggregatorService(options: AggregatorServiceOptions): Aggr
 
       await bus.close();
       await observability.stop();
+      await tracing.stop();
 
       observability.logger.info('aggregator 已停止');
     },

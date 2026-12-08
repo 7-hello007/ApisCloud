@@ -1,0 +1,52 @@
+discovery.docker "local" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "apiscloud" {
+  targets = discovery.docker.local.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    action        = "keep"
+    regex         = sys.env("APISCLOUD_LOG_PROJECT")
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "gateway|ingest|data-writer|dispatch-core|aggregator|simulator|app-init"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+}
+
+loki.source.docker "apiscloud" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.apiscloud.output
+  forward_to = [loki.process.fresh.receiver]
+}
+
+loki.process "fresh" {
+  forward_to = [loki.write.local.receiver]
+
+  // Loki accepts entries up to 168h old. Allow one hour for queued delivery.
+  stage.drop {
+    older_than          = "167h"
+    drop_counter_reason = "older_than_loki_ingest_window"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

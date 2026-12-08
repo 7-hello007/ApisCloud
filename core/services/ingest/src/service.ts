@@ -6,7 +6,11 @@ import {
   type MessageBus,
   type Subscription,
 } from '@apiscloud/message-bus';
-import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
+import {
+  createObservabilityService,
+  createServiceTracing,
+  type ObservabilityService,
+} from '@apiscloud/observability';
 
 import { createBusPublisher } from './bus-publisher';
 import { createBusSubscriber } from './bus-subscriber';
@@ -57,11 +61,13 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
   const busSubscriber = createBusSubscriber(bus);
 
   const token = options.uplinkToken ?? process.env.INGEST_UPLINK_TOKEN;
+  const tracing = createServiceTracing('ingest');
   const receive = createUplink(
     busPublisher,
     options.dispatchUrl ??
       `http://127.0.0.1:${Number(process.env.DISPATCH_CORE_PORT ?? 9105)}/api/tasks`,
     (topic) => observability.metrics.dataFlowMessages.inc({ topic, direction: 'in' }),
+    tracing,
   );
 
   const observability = createObservabilityService({
@@ -154,7 +160,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
       }
       const mqttTopic = `${ingestConfig.mqttCommandPrefix}${cmd.vehicle_id}`;
 
-      await mqttPublisher.publish(mqttTopic, cmd);
+      await tracing.resume('mqtt.command.send', env, () => mqttPublisher.publish(mqttTopic, cmd));
 
       observability.metrics.dataFlowMessages.inc({
         topic: TOPICS.EVENTS_COMMANDS,
@@ -230,6 +236,7 @@ export function createIngestService(options: IngestServiceOptions): IngestServic
       await busPublisher.flush();
       await bus.close();
       await observability.stop();
+      await tracing.stop();
 
       observability.logger.info('ingest 服务已停止');
     },

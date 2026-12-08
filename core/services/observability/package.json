@@ -10,6 +10,9 @@
   },
   "dependencies": {
     "@apiscloud/libs": "workspace:*",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
+    "@opentelemetry/sdk-node": "0.302.0",
     "pino": "^10.3.1"
   }
 }

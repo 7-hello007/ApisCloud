@@ -1,6 +1,7 @@
 import http from 'node:http';
 
 import type { Logger } from '@apiscloud/libs';
+import { currentTraceHeader, type ServiceTracing } from '@apiscloud/observability';
 
 import type { RequestGuard } from './guards';
 import { proxyRequest } from './proxy';
@@ -17,6 +18,7 @@ export interface GatewayServerOptions {
   getPluginRoutes: () => PluginRouteEntry[];
   /** 请求 guard（阶段六新增）：认证、限流等 */
   guards?: RequestGuard[];
+  tracing?: ServiceTracing;
 }
 
 export interface GatewayServer {
@@ -57,7 +59,7 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
 
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,PATCH,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Ingest-Token');
 
     if (method === 'OPTIONS') {
       res.writeHead(204);
@@ -81,7 +83,11 @@ export function createGatewayServer(options: GatewayServerOptions): GatewayServe
       }
 
       if (match.type === 'proxy') {
-        await proxyRequest(req, res, match.target, match.path + query);
+        const forward = () =>
+          proxyRequest(req, res, match.target, match.path + query, currentTraceHeader());
+        if (options.tracing)
+          await options.tracing.request('gateway.proxy', req.headers.traceparent, forward);
+        else await forward();
         logger.debug(
           { method, path: pathname, target: match.target, durationMs: Date.now() - start },
           'proxy',

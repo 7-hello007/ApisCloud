@@ -21,6 +21,8 @@ export interface AuthGuardOptions {
   enabled: boolean;
   jwtSecret: string;
   publicPaths: string[];
+  rbacEnabled?: boolean;
+  proxyPrefix?: string;
   logger: Logger;
 }
 
@@ -32,10 +34,40 @@ export interface AuthGuardOptions {
  */
 export function createAuthGuard(options: AuthGuardOptions): RequestGuard {
   const jwt = createJwt({ secret: options.jwtSecret });
-  const auth = createAuthMiddleware({
-    jwt,
-    publicPaths: options.publicPaths,
-  });
+  // Gateway owns the public-path decision. The shared middleware's prefix
+  // rule is broader and must not independently bypass this guard.
+  const auth = createAuthMiddleware({ jwt });
+  const proxy = options.proxyPrefix ?? '/api/proxy';
+  const task = `${proxy}/dispatch-core/api/tasks`;
+  const uplink = `${proxy}/ingest/api/v2`;
+  const queries = `${proxy}/data-writer/api/query/`;
+  const ingressWrites = new Set(
+    ['telemetry', 'heartbeats', 'environment', 'command-acks'].map((name) => `${uplink}/${name}`),
+  );
+  const reports = new Set([
+    '/api/reporting/summary',
+    '/api/reporting/vehicles',
+    '/api/reporting/alerts',
+  ]);
+
+  function allowed(role: string | undefined, method: string, pathname: string): boolean {
+    if (role === 'admin') return true;
+    if (role === 'ingest') return method === 'POST' && ingressWrites.has(pathname);
+    if (role !== 'viewer' && role !== 'operator') return false;
+    if (method === 'GET') {
+      const query = pathname.startsWith(queries) ? pathname.slice(queries.length) : '';
+      return (
+        reports.has(pathname) ||
+        query === 'alerts/recent' ||
+        /^(vehicles|commands)\/[^/]+$/.test(query)
+      );
+    }
+    return (
+      role === 'operator' &&
+      ((method === 'POST' && (pathname === task || pathname === `${uplink}/tasks`)) ||
+        (method === 'DELETE' && pathname === task))
+    );
+  }
 
   return (ctx) => {
     if (!options.enabled) return true;
@@ -47,19 +79,23 @@ export function createAuthGuard(options: AuthGuardOptions): RequestGuard {
       }
     }
 
-    const result = auth.guard(ctx.req as never) as
-      { ok: true } | { ok: false; status?: number; reason?: string };
+    const result = auth.guard(ctx.req);
+    if (result.ok) {
+      if (!options.rbacEnabled || allowed(result.user?.role, ctx.method, ctx.pathname)) return true;
+      ctx.res.writeHead(403, { 'Content-Type': 'application/json' });
+      ctx.res.end(JSON.stringify({ error: 'forbidden' }));
+      options.logger.warn({ path: ctx.pathname, method: ctx.method }, '角色权限不足');
+      return false;
+    }
 
-    if (result.ok) return true;
-
-    ctx.res.writeHead(result.status ?? 401, { 'Content-Type': 'application/json' });
+    ctx.res.writeHead(401, { 'Content-Type': 'application/json' });
     ctx.res.end(
       JSON.stringify({
         error: 'unauthorized',
-        reason: result.reason ?? 'missing or invalid token',
+        reason: result.error ?? 'missing or invalid token',
       }),
     );
-    options.logger.warn({ path: ctx.pathname, reason: result.reason }, '认证失败');
+    options.logger.warn({ path: ctx.pathname, reason: result.error }, '认证失败');
     return false;
   };
 }

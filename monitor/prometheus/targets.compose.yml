@@ -1,0 +1,10 @@
+- targets: ['gateway:9101']
+  labels: { service: 'gateway' }
+- targets: ['gateway:9103']
+  labels: { service: 'ingest' }
+- targets: ['gateway:9104']
+  labels: { service: 'data-writer' }
+- targets: ['gateway:9105']
+  labels: { service: 'dispatch-core' }
+- targets: ['gateway:9108']
+  labels: { service: 'aggregator' }

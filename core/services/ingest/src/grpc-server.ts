@@ -33,7 +33,7 @@ export function createIngestGrpcServer(address: string, receive: ReceiveUplink, 
         callback({ code: grpc.status.UNAUTHENTICATED, message: 'Unauthorized' });
         return;
       }
-      void receive(kind, call.request).then(
+      void receive(kind, call.request, call.metadata.get('traceparent')[0]).then(
         ({ code, body }) => {
           if (code >= 200 && code < 300) {
             callback(null, body);

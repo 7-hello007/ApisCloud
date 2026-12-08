@@ -5,7 +5,11 @@ import {
   type MessageBus,
   type Subscription,
 } from '@apiscloud/message-bus';
-import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
+import {
+  createObservabilityService,
+  createServiceTracing,
+  type ObservabilityService,
+} from '@apiscloud/observability';
 import { PluginHost, type LoadedPlugin } from '@apiscloud/plugin-host';
 
 import { loadGatewayConfig } from './config';
@@ -46,6 +50,7 @@ export interface GatewayService {
  */
 export function createGatewayService(options: GatewayServiceOptions): GatewayService {
   const gwConfig = loadGatewayConfig(options.config);
+  const tracing = createServiceTracing('gateway');
 
   // 允许注入 proxiedServices 覆盖配置
   const proxiedServices = options.proxiedServices ?? gwConfig.proxiedServices;
@@ -188,6 +193,8 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
   guards.push(
     createAuthGuard({
       enabled: gwConfig.authEnabled,
+      rbacEnabled: gwConfig.rbacEnabled,
+      proxyPrefix: gwConfig.proxyPrefix,
       jwtSecret: gwConfig.jwtSecret,
       publicPaths: gwConfig.authPublicPaths,
       logger: observability.logger,
@@ -215,6 +222,7 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
     adminHandlers,
     getPluginRoutes: () => pluginRoutes,
     guards,
+    tracing,
   });
 
   const subscriptions: Subscription[] = [];
@@ -302,6 +310,7 @@ export function createGatewayService(options: GatewayServiceOptions): GatewaySer
       await server.stop();
       await bus.close();
       await limiterRedis?.close();
+      await tracing.stop();
 
       observability.logger.info('gateway 服务已停止');
     },

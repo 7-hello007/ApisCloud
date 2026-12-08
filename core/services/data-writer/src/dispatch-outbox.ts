@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createCommandSignature, type PgClient } from '@apiscloud/libs';
 import type { Envelope, MessageBus } from '@apiscloud/message-bus';
 import { createEnvelope, TOPICS } from '@apiscloud/message-bus';
+import { currentTrace, type ServiceTracing, type TraceCarrier } from '@apiscloud/observability';
 
 import { commandToPgParams } from './mapper';
 import type { DispatchCommandPayload } from './types';
@@ -19,6 +20,25 @@ export async function findDispatchTask(pg: PgClient, taskId: string): Promise<Ou
     [taskId],
   );
   return result.rows[0] ?? null;
+}
+
+export async function findDispatchTrace(
+  pg: PgClient,
+  commandId: string,
+  vehicleId: string,
+): Promise<TraceCarrier | undefined> {
+  const result = await pg.query<{ carrier: TraceCarrier }>(
+    `SELECT CASE WHEN o.cancel_envelope->'payload'->>'command_id' = c.command_id
+                  THEN o.cancel_envelope ELSE o.envelope END AS carrier
+     FROM dispatch_commands c
+     JOIN dispatch_task_outbox o ON o.task_id = c.task_id
+     WHERE c.command_id = $1 AND c.vehicle_id = $2
+       AND c.command_id IN (o.envelope->'payload'->>'command_id',
+                           o.cancel_envelope->'payload'->>'command_id')`,
+    [commandId, vehicleId],
+  );
+  const carrier = result.rows[0]?.carrier;
+  return carrier?.trace_flags === 1 ? carrier : undefined;
 }
 
 export async function enqueueDispatchTask(
@@ -110,6 +130,7 @@ export async function cancelDispatchTask(
         topic: TOPICS.EVENTS_COMMANDS,
         source: 'data-writer',
         payload: command,
+        ...currentTrace(),
       });
       await client.query(
         `UPDATE dispatch_task_outbox
@@ -136,7 +157,11 @@ export async function cancelDispatchTask(
   });
 }
 
-export async function publishDispatchOutbox(pg: PgClient, bus: MessageBus): Promise<boolean> {
+export async function publishDispatchOutbox(
+  pg: PgClient,
+  bus: MessageBus,
+  tracing?: ServiceTracing,
+): Promise<boolean> {
   // Persist the attempt before Kafka I/O. Cancellation can then send a tombstone
   // even if a successful publish was followed by a crash before marking it sent.
   const next = await pg.query<{ task_id: string }>(`
@@ -172,9 +197,15 @@ export async function publishDispatchOutbox(pg: PgClient, bus: MessageBus): Prom
     if (!task) return false;
 
     if (!task.expired) {
-      await bus.publish(TOPICS.EVENTS_COMMANDS, task.envelope, {
-        partitionKey: task.envelope.payload.vehicle_id,
-      });
+      const publish = () =>
+        bus.publish(
+          TOPICS.EVENTS_COMMANDS,
+          { ...task.envelope, ...currentTrace() },
+          { partitionKey: task.envelope.payload.vehicle_id },
+        );
+      await (tracing
+        ? tracing.resume('dispatch.outbox.publish', task.envelope, publish)
+        : publish());
     }
     await client.query(
       task.is_cancel

@@ -9,11 +9,13 @@ export async function proxyRequest(
   res: http.ServerResponse,
   target: string,
   path: string,
+  traceparent?: string,
 ): Promise<void> {
   return new Promise<void>((resolve) => {
     const url = new URL(target);
 
     const headers = { ...req.headers };
+    if (traceparent) headers.traceparent = traceparent;
     // 覆盖 host，避免目标服务收到错误的 host
     headers.host = url.host;
 

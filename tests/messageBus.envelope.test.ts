@@ -50,6 +50,20 @@ describe('messageBus.envelope', () => {
     expect(() => validateEnvelope({ id: 'x' })).toThrow();
   });
 
+  it('Kafka 序列化保留可选追踪采样位，并兼容旧信封', () => {
+    const old = createEnvelope({ topic: 'telemetry.raw', source: 'simulator', payload: {} });
+    const sampled = createEnvelope({
+      topic: old.topic,
+      source: old.source,
+      payload: {},
+      trace_id: '12345678901234567890123456789012',
+      span_id: '1234567890123456',
+      trace_flags: 1,
+    });
+    expect(parseEnvelope(serializeEnvelope(old))).not.toHaveProperty('trace_flags');
+    expect(parseEnvelope(serializeEnvelope(sampled))).toEqual(sampled);
+  });
+
   it('parseEnvelope 非法 JSON 抛错', () => {
     expect(() => parseEnvelope('{invalid json')).toThrow();
   });

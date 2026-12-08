@@ -19,6 +19,7 @@ export interface GatewayConfig {
   registryPath?: string;
   /** 是否开启 JWT 认证（阶段六新增） */
   authEnabled: boolean;
+  rbacEnabled?: boolean;
   /** JWT secret */
   jwtSecret: string;
   /** 无需认证的路径前缀 */

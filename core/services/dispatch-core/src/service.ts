@@ -9,7 +9,12 @@ import {
   type MessageBus,
   type Subscription,
 } from '@apiscloud/message-bus';
-import { createObservabilityService, type ObservabilityService } from '@apiscloud/observability';
+import {
+  createObservabilityService,
+  createServiceTracing,
+  currentTrace,
+  type ObservabilityService,
+} from '@apiscloud/observability';
 
 import { AlgorithmRegistry } from './algorithm-registry';
 import { loadAlgorithmsFromDir } from './algorithm-loader';
@@ -65,6 +70,7 @@ export function createDispatchCoreService(
   options: DispatchCoreServiceOptions,
 ): DispatchCoreService {
   const dcConfig = loadDispatchCoreConfig(options.config);
+  const tracing = createServiceTracing('dispatch-core');
 
   const observability = createObservabilityService({
     service: 'dispatch-core',
@@ -82,7 +88,12 @@ export function createDispatchCoreService(
         if (!taskId || taskId.length > 128) return send(400, 'invalid_task_id');
         if (!options.dispatchStore) return send(503, 'unavailable');
         try {
-          const status = await options.dispatchStore.cancel(taskId);
+          const store = options.dispatchStore;
+          const status = await tracing.request(
+            'dispatch.task.cancel',
+            req.headers.traceparent,
+            () => store.cancel(taskId),
+          );
           send(
             { cancelled: 200, cancellation_queued: 202, not_found: 404, already_finished: 409 }[
               status
@@ -123,9 +134,9 @@ export function createDispatchCoreService(
         if (existing && existing.expiresAt > Date.now() && existing.fingerprint !== fingerprint) {
           return send(409, { error: 'task_id_conflict' });
         }
-        const result = await (options.dispatchStore
-          ? handleTask(task)
-          : dispatchOnce(task, fingerprint));
+        const result = await tracing.request('dispatch.task.submit', req.headers.traceparent, () =>
+          options.dispatchStore ? handleTask(task) : dispatchOnce(task, fingerprint),
+        );
         const status = {
           dispatched: 202,
           queued: 202,
@@ -315,9 +326,13 @@ export function createDispatchCoreService(
           vehicle_id: taskRecord.envelope.payload.vehicle_id,
         };
       }
-      await bus.publish(TOPICS.EVENTS_COMMANDS, env, {
-        partitionKey: command.vehicle_id,
-      });
+      await tracing.publish(TOPICS.EVENTS_COMMANDS, () =>
+        bus.publish(
+          TOPICS.EVENTS_COMMANDS,
+          { ...env, ...currentTrace() },
+          { partitionKey: command.vehicle_id },
+        ),
+      );
 
       observability.metrics.dataFlowMessages.inc({
         topic: TOPICS.EVENTS_COMMANDS,
@@ -412,6 +427,7 @@ export function createDispatchCoreService(
 
       await bus.close();
       await observability.stop();
+      await tracing.stop();
 
       observability.logger.info('dispatch-core 已停止');
     },

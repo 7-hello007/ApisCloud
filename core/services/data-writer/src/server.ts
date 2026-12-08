@@ -2,7 +2,11 @@ import http from 'node:http';
 
 import type { HealthCheckResult, Logger, PgClient, RedisWrapper } from '@apiscloud/libs';
 import { validateEnvelope } from '@apiscloud/message-bus';
-import type { ObservabilityMetrics } from '@apiscloud/observability';
+import {
+  currentTrace,
+  type ObservabilityMetrics,
+  type ServiceTracing,
+} from '@apiscloud/observability';
 
 import { cancelDispatchTask, enqueueDispatchTask, findDispatchTask } from './dispatch-outbox';
 import type { DataWriterConfig, DispatchCommandPayload } from './types';
@@ -23,6 +27,7 @@ export interface DataWriterServerOptions {
   redis: RedisWrapper;
   pg: PgClient;
   config: DataWriterConfig;
+  tracing?: ServiceTracing;
 }
 
 export interface DataWriterServer {
@@ -32,7 +37,7 @@ export interface DataWriterServer {
 }
 
 export function createDataWriterServer(options: DataWriterServerOptions): DataWriterServer {
-  const { port, service, logger, metrics, redis, pg, config } = options;
+  const { port, service, logger, metrics, redis, pg, config, tracing } = options;
 
   let server: http.Server | null = null;
   let actualPort = port;
@@ -68,7 +73,10 @@ export function createDataWriterServer(options: DataWriterServerOptions): DataWr
         if (method === 'DELETE') {
           const id = new URL(url, 'http://localhost').searchParams.get('task_id');
           if (!id) return send(400, { error: 'missing_task_id' });
-          const status = await cancelDispatchTask(pg, id);
+          const cancel = () => cancelDispatchTask(pg, id);
+          const status = await (tracing
+            ? tracing.request('dispatch.store.cancel', req.headers.traceparent, cancel)
+            : cancel());
           return send(
             { cancelled: 200, cancellation_queued: 202, not_found: 404, already_finished: 409 }[
               status
@@ -110,16 +118,17 @@ export function createDataWriterServer(options: DataWriterServerOptions): DataWr
         ) {
           return send(400, { error: 'invalid_dispatch_task' });
         }
-        const record = await enqueueDispatchTask(
-          pg,
-          taskId,
-          body.task,
-          {
-            ...envelope,
-            payload: command,
-          },
-          new Date(body.expiresAt),
-        );
+        const enqueue = () =>
+          enqueueDispatchTask(
+            pg,
+            taskId,
+            body.task,
+            { ...envelope, payload: command, ...currentTrace() },
+            new Date(body.expiresAt),
+          );
+        const record = await (tracing
+          ? tracing.request('dispatch.store.enqueue', req.headers.traceparent, enqueue)
+          : enqueue());
         return send(200, record);
       }
 

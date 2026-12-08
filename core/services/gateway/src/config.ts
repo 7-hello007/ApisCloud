@@ -5,6 +5,10 @@ import type { AppConfig } from '@apiscloud/libs';
 import type { GatewayConfig, ProxiedService } from './types';
 
 export function loadGatewayConfig(_appConfig: AppConfig): GatewayConfig {
+  const authEnabled = readBool('GATEWAY_AUTH_ENABLED', false);
+  const rbacEnabled = readBool('GATEWAY_RBAC_ENABLED', false);
+  if (rbacEnabled && !authEnabled)
+    throw new Error('GATEWAY_RBAC_ENABLED requires GATEWAY_AUTH_ENABLED');
   const rateLimitStore = process.env.GATEWAY_RATE_LIMIT_STORE ?? 'memory';
   if (rateLimitStore !== 'memory' && rateLimitStore !== 'redis') {
     throw new Error('GATEWAY_RATE_LIMIT_STORE 必须是 memory 或 redis');
@@ -18,7 +22,8 @@ export function loadGatewayConfig(_appConfig: AppConfig): GatewayConfig {
     registryPath: process.env.GATEWAY_REGISTRY_PATH,
 
     // 认证
-    authEnabled: readBool('GATEWAY_AUTH_ENABLED', false),
+    authEnabled,
+    rbacEnabled,
     jwtSecret: process.env.JWT_SECRET ?? 'change-me-in-production',
     authPublicPaths: loadAuthPublicPaths(),
 

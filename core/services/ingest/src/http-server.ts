@@ -45,7 +45,7 @@ export function createIngestHttpRoutes(
           return send(400, { error: 'invalid_json' });
         }
         try {
-          const result = await receive(kind, body);
+          const result = await receive(kind, body, req.headers.traceparent);
           send(result.code, result.body);
         } catch {
           send(503, { error: 'uplink_unavailable' });

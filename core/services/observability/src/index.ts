@@ -24,6 +24,13 @@ export type { ObservabilityLoggerOptions } from './logger';
 // tracing
 export { Tracer } from './tracing';
 export type { TraceSpan } from './tracing';
+export {
+  createServiceTracing,
+  currentTrace,
+  currentTraceHeader,
+  type ServiceTracing,
+  type TraceCarrier,
+} from './otel';
 
 // server
 export { createServer } from './server';

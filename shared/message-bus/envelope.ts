@@ -13,6 +13,7 @@ export const EnvelopeSchema = z.object({
   timestamp: z.number().int().positive(),
   trace_id: z.string().min(1),
   span_id: z.string().min(1),
+  trace_flags: z.number().int().min(0).max(1).optional(),
   version: z.string().min(1),
   payload: z.unknown(),
 });
@@ -24,6 +25,7 @@ export type Envelope<T = unknown> = {
   timestamp: number;
   trace_id: string;
   span_id: string;
+  trace_flags?: number;
   version: string;
   payload: T;
 };
@@ -34,6 +36,7 @@ export interface CreateEnvelopeOptions<T> {
   payload: T;
   trace_id?: string;
   span_id?: string;
+  trace_flags?: number;
   version?: string;
 }
 
@@ -48,6 +51,7 @@ export function createEnvelope<T>(options: CreateEnvelopeOptions<T>): Envelope<T
     timestamp: Date.now(),
     trace_id: options.trace_id ?? randomUUID(),
     span_id: options.span_id ?? randomUUID(),
+    ...(options.trace_flags === undefined ? {} : { trace_flags: options.trace_flags }),
     version: options.version ?? '1.0',
     payload: options.payload,
   };

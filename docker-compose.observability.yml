@@ -1,0 +1,53 @@
+services:
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    profiles: ['tracing']
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:16686:16686'
+      - '127.0.0.1:4318:4318'
+    networks:
+      - apiscloud
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    restart: unless-stopped
+    user: '0:0'
+    command: ['run', '--storage.path=/var/lib/alloy', '/etc/alloy/config.alloy']
+    environment:
+      APISCLOUD_LOG_PROJECT: ${COMPOSE_PROJECT_NAME:-apiscloud-infra}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./monitor/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy
+    networks:
+      - apiscloud
+    depends_on:
+      loki:
+        condition: service_healthy
+
+  alloy-metrics:
+    image: grafana/alloy:v1.22.0
+    profiles: ['storage-metrics']
+    restart: unless-stopped
+    command: ['run', '--storage.path=/var/lib/alloy', '/etc/alloy/metrics.alloy']
+    environment:
+      PG_USER: ${PG_USER:-apiscloud}
+      PG_PASSWORD: ${PG_PASSWORD:-apiscloud}
+      PG_DATABASE: ${PG_DATABASE:-apiscloud}
+    volumes:
+      - ./monitor/alloy/metrics.alloy:/etc/alloy/metrics.alloy:ro
+      - alloy_metrics_data:/var/lib/alloy
+    networks:
+      - apiscloud
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  alloy_data:
+  alloy_metrics_data:

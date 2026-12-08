@@ -1,0 +1,49 @@
+name: Container release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified commit image to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  verify-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      COMPOSE_FILE: docker-compose.infra.yml:docker-compose.app.yml
+      COMPOSE_PROJECT_NAME: apiscloud-release-check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set ephemeral test credentials
+        run: |
+          for key in JWT_SECRET DISPATCH_SIGN_SECRET INGEST_UPLINK_TOKEN; do
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Build and verify image
+        run: |
+          docker compose build gateway
+          docker compose up -d --no-build gateway ingest data-writer dispatch-core aggregator
+          docker compose exec -T gateway node scripts/smoke-app.js
+      - name: Publish commit tag
+        if: inputs.publish
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          target="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+          docker tag apiscloud-app:local "$target"
+          docker push "$target"
+      - name: Collect diagnostics
+        if: failure()
+        run: docker compose logs --tail 120
+      - name: Stop verification stack
+        if: always()
+        run: docker compose down

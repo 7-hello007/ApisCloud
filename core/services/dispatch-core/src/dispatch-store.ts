@@ -1,4 +1,5 @@
 import type { Envelope } from '@apiscloud/message-bus';
+import { currentTraceHeader } from '@apiscloud/observability';
 
 import type { BuiltCommand } from './command-builder';
 import type { DispatchTask } from './types';
@@ -24,8 +25,10 @@ export function createDispatchStore(port: number): DispatchStore {
   const url = `http://127.0.0.1:${port}/internal/dispatch/tasks`;
   return {
     async cancel(taskId) {
+      const traceparent = currentTraceHeader();
       const response = await fetch(`${url}?task_id=${encodeURIComponent(taskId)}`, {
         method: 'DELETE',
+        headers: traceparent ? { traceparent } : undefined,
         signal: AbortSignal.timeout(5_000),
       });
       if (response.status === 200) return 'cancelled';
@@ -45,9 +48,10 @@ export function createDispatchStore(port: number): DispatchStore {
     },
 
     async enqueue(task, envelope, expiresAt) {
+      const traceparent = currentTraceHeader();
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(traceparent && { traceparent }) },
         body: JSON.stringify({ task, envelope, expiresAt }),
         signal: AbortSignal.timeout(5_000),
       });
